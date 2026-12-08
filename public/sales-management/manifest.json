@@ -1,6 +1,6 @@
 {
-  "_vendor-CVu25Wxi.js": {
-    "file": "assets/vendor-CVu25Wxi.js"
+  "_vendor-7G_6rENW.js": {
+    "file": "assets/vendor-7G_6rENW.js"
   },
   "node_modules/@fortawesome/fontawesome-free/webfonts/fa-solid-900.ttf": {
     "file": "assets/fa-solid-900-Dysk51tl.ttf",
@@ -11,14 +11,14 @@
     "src": "node_modules/@fortawesome/fontawesome-free/webfonts/fa-solid-900.woff2"
   },
   "src/resources/js/app.js": {
-    "file": "assets/app-dmDrtdKC.js",
+    "file": "assets/app-ZotB2nok.js",
     "src": "src/resources/js/app.js",
     "isEntry": true,
     "imports": [
-      "_vendor-CVu25Wxi.js"
+      "_vendor-7G_6rENW.js"
     ],
     "css": [
-      "assets/app-DTfZ4sZE.css"
+      "assets/app-CyqZt4dz.css"
     ]
   },
   "src/resources/scss/light.scss": {

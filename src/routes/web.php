@@ -19,7 +19,21 @@ use Teamtnt\SalesManagement\Http\Controllers\ContactListController;
 use Teamtnt\SalesManagement\Http\Controllers\DocsController;
 
 
-Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard')->can(config('sales-management.permission_prefix').'.view-dashboard');
+Route::group(['middleware' => ['can:'.config('sales-management.permission_prefix').'.view-dashboard']], function () {
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/dashboard/stats', [DashboardController::class, 'stats'])->name('dashboard.stats');
+    Route::get('/dashboard/call-queue', [DashboardController::class, 'callQueue'])->name('dashboard.call-queue');
+    Route::get('/dashboard/recent-calls', [DashboardController::class, 'recentCalls'])->name('dashboard.recent-calls');
+    Route::get('/dashboard/leads/{lead:id}', [DashboardController::class, 'leadDetails'])->name('dashboard.leads.show');
+
+    Route::group(['middleware' => ['can:'.config('sales-management.permission_prefix').'.view-activities']], function () {
+        Route::post('/dashboard/leads/{lead:id}/call', [DashboardController::class, 'logCall'])->name('dashboard.leads.call');
+        Route::post('/dashboard/leads/{lead:id}/lost', [DashboardController::class, 'markLeadLost'])->name('dashboard.leads.lost');
+        Route::post('/dashboard/leads/{lead:id}/notes', [DashboardController::class, 'storeLeadNote'])->name('dashboard.leads.notes.store');
+        Route::delete('/dashboard/leads/{lead:id}/notes/{note:id}', [DashboardController::class, 'destroyLeadNote'])->name('dashboard.leads.notes.destroy');
+        Route::delete('/dashboard/leads/{lead:id}/activities/{activity:id}', [DashboardController::class, 'destroyLeadActivity'])->name('dashboard.leads.activities.destroy');
+    });
+});
 
 // External link - find contact by UUID and redirect intelligently
 Route::get('/find/{uuid}', [ExternalLinkController::class, 'findByUuid'])->name('find.uuid')->middleware('auth');;

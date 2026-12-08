@@ -14,6 +14,7 @@ class SalesManagementServiceProvider extends ServiceProvider
         $this->registerRoutes();
         $this->loadViewComponents();
         $this->loadViewsFrom(__DIR__ . '/resources/views/', 'sales-management');
+        $this->loadTranslationsFrom(__DIR__ . '/resources/lang', 'sales-management');
         $this->loadMigrationsFrom(__DIR__ . '/../database/migrations');
 
         if ($this->app->runningInConsole()) {
