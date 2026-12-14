@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n';
 import CallActivityChart from './CallActivityChart.vue';
 import LeadCallDrawer from './LeadCallDrawer.vue';
 import CallDashboardTour from './CallDashboardTour.vue';
+import { getCampaignColor, getCampaignPillStyle, getCampaignChipStyle } from './campaignColors';
 
 const { t } = useI18n();
 
@@ -39,6 +40,21 @@ const summary = ref({ ...props.initialSummary });
 const campaigns = ref([...props.initialCampaigns]);
 const chartData = ref({ ...props.initialChart });
 
+const campaignColorIds = computed(() => {
+    const ids = new Set();
+    for (const c of props.initialCampaigns || []) {
+        if (c?.id != null) ids.add(Number(c.id));
+    }
+    for (const c of campaigns.value || []) {
+        if (c?.id != null) ids.add(Number(c.id));
+    }
+    return Array.from(ids).sort((a, b) => a - b);
+});
+
+const campaignPillStyle = (campaignId) => getCampaignPillStyle(campaignId, campaignColorIds.value);
+const campaignDotColor = (campaignId) => getCampaignColor(campaignId, campaignColorIds.value).dot;
+const campaignChipStyle = (campaignId) => getCampaignChipStyle(campaignId, campaignColorIds.value);
+
 const chartDays = ref(14);
 const onlyMineChart = ref(false);
 
@@ -54,6 +70,7 @@ const queueRows = ref([]);
 const queueMeta = ref({ current_page: 1, last_page: 1, per_page: 20, total: 0, from: null, to: null });
 const recentRows = ref([]);
 const recentMeta = ref({ current_page: 1, last_page: 1, per_page: 20, total: 0, from: null, to: null });
+const expandedRecentLeadIds = ref({});
 const loadingList = ref(false);
 const loadingStats = ref(false);
 const busyLeadIds = ref({});
@@ -284,6 +301,7 @@ const fetchRecentCalls = async (page = 1) => {
         if (reqId !== listRequestSeq) return;
         recentRows.value = data.data;
         recentMeta.value = data.meta;
+        expandedRecentLeadIds.value = {};
     } catch (error) {
         if (reqId === listRequestSeq) {
             console.error('Failed to load recent calls:', error);
@@ -350,6 +368,17 @@ const setChartScope = async (onlyMine) => {
     if (onlyMineChart.value === onlyMine) return;
     onlyMineChart.value = onlyMine;
     await fetchStats();
+};
+
+const hasMultipleRecentCalls = (call) => Array.isArray(call?.calls) && call.calls.length > 1;
+
+const isRecentLeadExpanded = (leadId) => !!expandedRecentLeadIds.value[leadId];
+
+const toggleRecentStack = (leadId) => {
+    expandedRecentLeadIds.value = {
+        ...expandedRecentLeadIds.value,
+        [leadId]: !expandedRecentLeadIds.value[leadId],
+    };
 };
 
 const quickLogCall = async (leadId, outcome) => {
@@ -644,8 +673,15 @@ onBeforeUnmount(() => {
                                         @click="toggleCampaignFilter(camp.id)"
                                     >
                                         <td>
-                                            <div class="fw-semibold text-truncate" :title="camp.name">
-                                                {{ camp.name }}
+                                            <div class="d-flex align-items-center gap-2 min-w-0">
+                                                <span
+                                                    class="cd-camp-swatch"
+                                                    :style="{ backgroundColor: campaignDotColor(camp.id) }"
+                                                    aria-hidden="true"
+                                                ></span>
+                                                <div class="fw-semibold text-truncate" :title="camp.name">
+                                                    {{ camp.name }}
+                                                </div>
                                             </div>
                                             <div v-if="camp.stage_name" class="small text-muted d-flex align-items-center gap-1 text-truncate">
                                                 <span
@@ -743,7 +779,11 @@ onBeforeUnmount(() => {
             <div class="cd-card-header border-bottom-0 pb-2">
                 <div class="d-flex flex-wrap align-items-center gap-2 cd-min-w-0">
                     <h5 class="card-title mb-0">{{ t('Call List') }}</h5>
-                    <span v-if="selectedCampaignName" class="badge bg-primary d-inline-flex align-items-center gap-1">
+                    <span
+                        v-if="selectedCampaignName"
+                        class="badge d-inline-flex align-items-center gap-1"
+                        :style="campaignChipStyle(selectedCampaignId)"
+                    >
                         <span class="text-truncate" style="max-width: 200px;">{{ selectedCampaignName }}</span>
                         <button
                             type="button"
@@ -1032,7 +1072,8 @@ onBeforeUnmount(() => {
                                     <td>
                                         <span
                                             v-if="lead.campaign"
-                                            class="badge badge-soft-primary cd-campaign-pill"
+                                            class="badge cd-campaign-pill"
+                                            :style="campaignPillStyle(lead.campaign.id)"
                                             :title="lead.campaign.name"
                                         >
                                             {{ lead.campaign.name }}
@@ -1147,12 +1188,12 @@ onBeforeUnmount(() => {
                     <div v-else class="table-responsive">
                         <table class="table table-hover align-middle mb-0 cd-table cd-table--recent">
                             <colgroup>
-                                <col style="width: 13%;">
+                                <col style="width: 15%;">
                                 <col style="width: 21%;">
                                 <col style="width: 15%;">
+                                <col style="width: 15%;">
                                 <col style="width: 14%;">
-                                <col style="width: 16%;">
-                                <col style="width: 11%;">
+                                <col style="width: 10%;">
                                 <col style="width: 10%;">
                             </colgroup>
                             <thead>
@@ -1167,79 +1208,176 @@ onBeforeUnmount(() => {
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr v-for="call in recentRows" :key="call.id">
-                                    <td class="text-nowrap small text-muted cd-num">
-                                        {{ formatDateTime(call.start_date) }}
-                                    </td>
-                                    <td>
-                                        <a
-                                            href="#"
-                                            class="fw-semibold text-body text-decoration-none d-block text-truncate"
-                                            :title="call.contact?.fullname || t('Unnamed Contact')"
-                                            @click.prevent="openLeadDrawer(call.lead_id)"
-                                        >
-                                            {{ call.contact?.fullname || t('Unnamed Contact') }}
-                                        </a>
-                                        <a
-                                            v-if="call.contact?.phone"
-                                            :href="`tel:${call.contact.phone}`"
-                                            class="small d-block text-truncate cd-num"
-                                        >
-                                            {{ call.contact.phone }}
-                                        </a>
-                                    </td>
-                                    <td>
-                                        <span
-                                            v-if="call.campaign"
-                                            class="badge badge-soft-primary cd-campaign-pill"
-                                            :title="call.campaign.name"
-                                        >
-                                            {{ call.campaign.name }}
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <div class="d-flex align-items-center gap-1 flex-wrap">
-                                            <span
-                                                v-if="call.outcome === 'success'"
-                                                class="badge badge-soft-success"
+                                <template v-for="call in recentRows" :key="call.lead_id">
+                                    <tr
+                                        :class="{
+                                            'cd-row-expandable': hasMultipleRecentCalls(call),
+                                            'cd-row-expanded': hasMultipleRecentCalls(call) && isRecentLeadExpanded(call.lead_id),
+                                        }"
+                                        @click="hasMultipleRecentCalls(call) && toggleRecentStack(call.lead_id)"
+                                    >
+                                        <td class="text-nowrap small text-muted cd-num">
+                                            <div class="d-inline-flex align-items-center gap-2">
+                                                <button
+                                                    v-if="hasMultipleRecentCalls(call)"
+                                                    type="button"
+                                                    class="cd-stack-toggle"
+                                                    :class="{ 'is-open': isRecentLeadExpanded(call.lead_id) }"
+                                                    :aria-expanded="isRecentLeadExpanded(call.lead_id)"
+                                                    :title="isRecentLeadExpanded(call.lead_id) ? t('Hide attempts') : t('Show all attempts')"
+                                                    @click.stop="toggleRecentStack(call.lead_id)"
+                                                >
+                                                    <i class="fas fa-chevron-right"></i>
+                                                </button>
+                                                <span v-else class="cd-stack-spacer" aria-hidden="true"></span>
+                                                <span>{{ formatDateTime(call.start_date) }}</span>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <a
+                                                href="#"
+                                                class="fw-semibold text-body text-decoration-none d-block text-truncate"
+                                                :title="call.contact?.fullname || t('Unnamed Contact')"
+                                                @click.prevent.stop="openLeadDrawer(call.lead_id)"
                                             >
-                                                <i class="fas fa-check me-1"></i>{{ t('Reached') }}
-                                            </span>
-                                            <span
-                                                v-else-if="call.outcome === 'failed'"
-                                                class="badge badge-soft-warning"
+                                                {{ call.contact?.fullname || t('Unnamed Contact') }}
+                                            </a>
+                                            <a
+                                                v-if="call.contact?.phone"
+                                                :href="`tel:${call.contact.phone}`"
+                                                class="small d-block text-truncate cd-num"
+                                                @click.stop
                                             >
-                                                <i class="fas fa-phone-slash me-1"></i>{{ t('Not reached') }}
+                                                {{ call.contact.phone }}
+                                            </a>
+                                        </td>
+                                        <td>
+                                            <span
+                                                v-if="call.campaign"
+                                                class="badge cd-campaign-pill"
+                                                :style="campaignPillStyle(call.campaign.id)"
+                                                :title="call.campaign.name"
+                                            >
+                                                {{ call.campaign.name }}
                                             </span>
-                                            <span v-else class="badge badge-soft-secondary">
-                                                {{ t('Call') }}
+                                        </td>
+                                        <td>
+                                            <div class="d-flex align-items-center gap-1 flex-wrap">
+                                                <span
+                                                    v-if="call.outcome === 'success'"
+                                                    class="badge badge-soft-success"
+                                                >
+                                                    <i class="fas fa-check me-1"></i>{{ t('Reached') }}
+                                                </span>
+                                                <span
+                                                    v-else-if="call.outcome === 'failed'"
+                                                    class="badge badge-soft-warning"
+                                                >
+                                                    <i class="fas fa-phone-slash me-1"></i>{{ t('Not reached') }}
+                                                </span>
+                                                <span v-else class="badge badge-soft-secondary">
+                                                    {{ t('Call') }}
+                                                </span>
+                                                <button
+                                                    v-if="hasMultipleRecentCalls(call)"
+                                                    type="button"
+                                                    class="cd-stack-count-pill cd-num"
+                                                    :class="{ 'is-open': isRecentLeadExpanded(call.lead_id) }"
+                                                    :title="isRecentLeadExpanded(call.lead_id) ? t('Hide attempts') : t('Show all attempts')"
+                                                    @click.stop="toggleRecentStack(call.lead_id)"
+                                                >
+                                                    <i class="fas fa-layer-group"></i>
+                                                    <span>{{ call.calls.length }}×</span>
+                                                </button>
+                                                <span
+                                                    v-else-if="call.lead_attempts_count > 1"
+                                                    class="small text-muted cd-num"
+                                                >
+                                                    ({{ call.lead_attempts_count }}×)
+                                                </span>
+                                            </div>
+                                        </td>
+                                        <td class="small text-muted">
+                                            <span v-if="call.note" class="d-block text-truncate" :title="call.note">
+                                                {{ call.note }}
                                             </span>
-                                            <span class="small text-muted cd-num">
-                                                ({{ call.lead_attempts_count }}×)
-                                            </span>
-                                        </div>
-                                    </td>
-                                    <td class="small text-muted">
-                                        <span v-if="call.note" class="d-block text-truncate" :title="call.note">
-                                            {{ call.note }}
-                                        </span>
-                                        <span v-else class="opacity-50">—</span>
-                                    </td>
-                                    <td class="small text-truncate" :title="call.user_name || ''">
-                                        {{ call.user_name || '—' }}
-                                    </td>
-                                    <td class="text-end">
-                                        <button
-                                            type="button"
-                                            class="btn btn-sm cd-btn-details"
-                                            @click="openLeadDrawer(call.lead_id)"
-                                            :title="t('Notes, callbacks & history')"
-                                        >
-                                            <i class="fas fa-info-circle"></i>
-                                            <span>{{ t('Details') }}</span>
-                                        </button>
-                                    </td>
-                                </tr>
+                                            <span v-else class="opacity-50">—</span>
+                                        </td>
+                                        <td class="small text-truncate" :title="call.user_name || ''">
+                                            {{ call.user_name || '—' }}
+                                        </td>
+                                        <td class="text-end">
+                                            <button
+                                                type="button"
+                                                class="btn btn-sm cd-btn-details"
+                                                @click.stop="openLeadDrawer(call.lead_id)"
+                                                :title="t('Notes, callbacks & history')"
+                                            >
+                                                <i class="fas fa-info-circle"></i>
+                                                <span>{{ t('Details') }}</span>
+                                            </button>
+                                        </td>
+                                    </tr>
+
+                                    <tr
+                                        v-if="hasMultipleRecentCalls(call) && isRecentLeadExpanded(call.lead_id)"
+                                        class="cd-stack-row"
+                                    >
+                                        <td colspan="7" class="p-0">
+                                            <div class="cd-stack-tray">
+                                                <div class="cd-stack-tray-header">
+                                                    <span class="cd-stack-tray-title">
+                                                        <i class="fas fa-history me-1 text-primary opacity-75"></i>
+                                                        {{ t('All call attempts') }}
+                                                        <span class="text-muted fw-normal cd-num">({{ call.calls.length }})</span>
+                                                    </span>
+                                                </div>
+                                                <div class="cd-stack-list">
+                                                    <div
+                                                        v-for="(attempt, idx) in call.calls"
+                                                        :key="attempt.id"
+                                                        class="cd-stack-item"
+                                                        :class="{ 'cd-stack-item--latest': idx === 0 }"
+                                                    >
+                                                        <span class="cd-stack-attempt cd-num">
+                                                            #{{ attempt.attempt_number }}
+                                                        </span>
+                                                        <span class="cd-stack-time cd-num">
+                                                            {{ formatDateTime(attempt.start_date) }}
+                                                        </span>
+                                                        <span class="cd-stack-outcome">
+                                                            <span
+                                                                v-if="attempt.outcome === 'success'"
+                                                                class="badge badge-soft-success"
+                                                            >
+                                                                <i class="fas fa-check me-1"></i>{{ t('Reached') }}
+                                                            </span>
+                                                            <span
+                                                                v-else-if="attempt.outcome === 'failed'"
+                                                                class="badge badge-soft-warning"
+                                                            >
+                                                                <i class="fas fa-phone-slash me-1"></i>{{ t('Not reached') }}
+                                                            </span>
+                                                            <span v-else class="badge badge-soft-secondary">
+                                                                {{ t('Call') }}
+                                                            </span>
+                                                        </span>
+                                                        <span
+                                                            class="cd-stack-note"
+                                                            :class="{ 'opacity-50': !attempt.note }"
+                                                            :title="attempt.note || ''"
+                                                        >
+                                                            {{ attempt.note || '—' }}
+                                                        </span>
+                                                        <span class="cd-stack-user text-truncate" :title="attempt.user_name || ''">
+                                                            <i class="far fa-user me-1 opacity-75"></i>{{ attempt.user_name || '—' }}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </template>
                             </tbody>
                         </table>
                     </div>
@@ -1286,6 +1424,7 @@ onBeforeUnmount(() => {
             :lead-id="drawerLeadId"
             :can-manage-activities="canManageActivities"
             :routes="routes"
+            :campaign-color-ids="campaignColorIds"
             @call-logged="handleDrawerUpdate"
             @activity-deleted="handleDrawerUpdate"
             @lead-lost="handleLeadLost"
@@ -1448,8 +1587,21 @@ onBeforeUnmount(() => {
     letter-spacing: 0.03em;
     color: #5c6773;
     border-bottom: 1px solid #e6ecf2;
-    padding-top: 0.55rem;
-    padding-bottom: 0.55rem;
+    padding: 0.6rem 0.65rem;
+}
+
+.cd-campaign-table tbody td {
+    padding: 0.65rem 0.65rem;
+}
+
+.cd-campaign-table th:first-child,
+.cd-campaign-table td:first-child {
+    padding-left: 1.25rem;
+}
+
+.cd-campaign-table th:last-child,
+.cd-campaign-table td:last-child {
+    padding-right: 1.25rem;
 }
 
 .cd-camp-selected {
@@ -1460,6 +1612,14 @@ onBeforeUnmount(() => {
     width: 7px;
     height: 7px;
     border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-block;
+}
+
+.cd-camp-swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 3px;
     flex-shrink: 0;
     display: inline-block;
 }
@@ -1590,6 +1750,16 @@ onBeforeUnmount(() => {
     padding-bottom: 0.7rem;
 }
 
+.cd-table thead th:first-child,
+.cd-table tbody tr:not(.cd-stack-row) > td:first-child {
+    padding-left: 1.25rem;
+}
+
+.cd-table thead th:last-child,
+.cd-table tbody tr:not(.cd-stack-row) > td:last-child {
+    padding-right: 1.25rem;
+}
+
 @media (min-width: 992px) {
     .cd-table {
         table-layout: fixed;
@@ -1619,6 +1789,8 @@ onBeforeUnmount(() => {
     text-overflow: ellipsis;
     white-space: nowrap;
     vertical-align: middle;
+    border: 1px solid transparent;
+    font-weight: 500;
 }
 
 .cd-row-reached {
@@ -1811,5 +1983,179 @@ onBeforeUnmount(() => {
     gap: 0.5rem;
     padding: 0.75rem 1.25rem;
     border-top: 1px solid #eef2f6;
+}
+
+/* Stacked Recent Calls */
+.cd-row-expandable {
+    cursor: pointer;
+}
+
+.cd-row-expanded > td {
+    background-color: #f8fafd;
+    border-bottom-color: #e6ecf2;
+}
+
+.cd-stack-toggle {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid #dbe3ec;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #475569;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.65rem;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cd-stack-toggle:hover {
+    background: #eef4ff;
+    border-color: #bfdbfe;
+    color: #2563eb;
+}
+
+.cd-stack-toggle.is-open {
+    background: #eef4ff;
+    border-color: #93c5fd;
+    color: #2563eb;
+}
+
+.cd-stack-toggle.is-open i {
+    transform: rotate(90deg);
+}
+
+.cd-stack-toggle i {
+    transition: transform 0.15s ease;
+}
+
+.cd-stack-spacer {
+    display: inline-block;
+    width: 22px;
+    flex-shrink: 0;
+}
+
+.cd-stack-count-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.15rem 0.48rem;
+    border-radius: 999px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #334155;
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cd-stack-count-pill:hover,
+.cd-stack-count-pill.is-open {
+    background: #eef4ff;
+    border-color: #93c5fd;
+    color: #1d4ed8;
+}
+
+.cd-stack-row > td {
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+}
+
+.cd-stack-row:hover > td {
+    --bs-table-hover-bg: #f8fafc;
+    background: #f8fafc;
+}
+
+.cd-stack-tray {
+    padding: 0.65rem 1.25rem 0.8rem 3.125rem;
+    border-left: 3px solid #93c5fd;
+    background: linear-gradient(180deg, #f5f8fc 0%, #f9fbfd 100%);
+}
+
+.cd-stack-tray-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.45rem;
+}
+
+.cd-stack-tray-title {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #475569;
+}
+
+.cd-stack-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.cd-stack-item {
+    display: grid;
+    grid-template-columns: 44px 135px 130px minmax(140px, 1fr) 150px;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.42rem 0.7rem;
+    border-radius: 7px;
+    background: #ffffff;
+    border: 1px solid #e6ecf2;
+    font-size: 0.8rem;
+}
+
+.cd-stack-item--latest {
+    border-color: #cbdcf5;
+}
+
+.cd-stack-attempt {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.12rem 0.35rem;
+    border-radius: 5px;
+    background: #f1f5f9;
+    color: #334155;
+    font-size: 0.73rem;
+    font-weight: 600;
+}
+
+.cd-stack-time {
+    color: #475569;
+    white-space: nowrap;
+}
+
+.cd-stack-note {
+    color: #475569;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cd-stack-user {
+    color: #475569;
+    text-align: right;
+}
+
+@media (max-width: 991.98px) {
+    .cd-stack-tray {
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+
+    .cd-stack-item {
+        grid-template-columns: 42px 125px 120px 1fr;
+    }
+
+    .cd-stack-user {
+        grid-column: 2 / -1;
+        text-align: left;
+    }
 }
 </style>

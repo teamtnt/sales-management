@@ -49,7 +49,11 @@ class CampaignDataTable extends DataTable
                 return sprintf('<span class="badge %s">%s</span>', $badgeClass, $statusName);
             })
             ->addColumn('contact_list.name', function (Campaign $campaign) {
-                return '<a href="'.route('teamtnt.sales-management.lists.edit', $campaign->contactList->id).'">'.$campaign->contactList->name.'</a>' ?? '--';
+                if (! $campaign->contactList) {
+                    return '--';
+                }
+
+                return '<a href="'.route('teamtnt.sales-management.lists.edit', $campaign->contactList->id).'">'.e($campaign->contactList->name).'</a>';
             })
             ->addColumn('first_stage_leads', function (Campaign $campaign) {
                 // Stage 0 represents the initial stage before any pipeline stages

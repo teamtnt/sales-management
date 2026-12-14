@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import axios from 'axios';
 import { useI18n } from 'vue-i18n';
+import { getCampaignPillStyle } from './campaignColors';
 
 const { t } = useI18n();
 
@@ -21,6 +22,10 @@ const props = defineProps({
     routes: {
         type: Object,
         required: true,
+    },
+    campaignColorIds: {
+        type: Array,
+        default: () => [],
     },
 });
 
@@ -416,7 +421,11 @@ watch(
                         <span v-if="showCompanySubtitle" class="small text-muted text-truncate me-1">
                             {{ contact.company_name }}
                         </span>
-                        <span v-if="lead.campaign" class="badge badge-soft-primary fw-medium">
+                        <span
+                            v-if="lead.campaign"
+                            class="badge fw-medium"
+                            :style="getCampaignPillStyle(lead.campaign.id, props.campaignColorIds)"
+                        >
                             {{ lead.campaign.name }}
                         </span>
                         <span v-if="lead.stage" class="cd-stage-pill">

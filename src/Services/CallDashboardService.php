@@ -578,61 +578,126 @@ class CallDashboardService
         $contactsTable = $this->table('contacts');
         $successLike = LeadActivity::CALL_OUTCOME_SUCCESS.'%';
         $failedLike = LeadActivity::CALL_OUTCOME_FAILED.'%';
+        $daysCutoff = $days ? Carbon::today()->subDays(max(1, $days) - 1)->startOfDay() : null;
 
-        $query = LeadActivity::query()
-            ->completedCalls()
-            ->whereHas('lead', fn ($q) => $q->whereIn($leadsTable.'.campaign_id', $campaignIds));
+        $applyCallFilters = function ($aq) use ($activitiesTable, $onlyMine, $userId, $outcome, $successLike, $failedLike, $daysCutoff) {
+            $aq->completedCalls();
 
-        if ($onlyMine && $userId) {
-            $query->where($activitiesTable.'.created_by', $userId);
-        }
+            if ($onlyMine && $userId) {
+                $aq->where($activitiesTable.'.created_by', $userId);
+            }
 
-        if ($outcome === 'success') {
-            $query->where($activitiesTable.'.description', 'like', $successLike);
-        } elseif ($outcome === 'failed') {
-            $query->where($activitiesTable.'.description', 'like', $failedLike);
-        }
+            if ($outcome === 'success') {
+                $aq->where($activitiesTable.'.description', 'like', $successLike);
+            } elseif ($outcome === 'failed') {
+                $aq->where($activitiesTable.'.description', 'like', $failedLike);
+            }
 
-        if ($days) {
-            $query->where($activitiesTable.'.start_date', '>=', Carbon::today()->subDays(max(1, $days) - 1)->startOfDay());
-        }
+            if ($daysCutoff) {
+                $aq->where($activitiesTable.'.start_date', '>=', $daysCutoff);
+            }
+
+            return $aq;
+        };
+
+        $query = Lead::query()
+            ->whereIn($leadsTable.'.campaign_id', $campaignIds)
+            ->whereHas('activities', fn ($aq) => $applyCallFilters($aq));
 
         if ($search !== '') {
             $like = '%'.$search.'%';
-            $query->where(function ($q) use ($like, $contactsTable, $activitiesTable) {
-                $q->where($activitiesTable.'.description', 'like', $like)
-                    ->orWhereHas('lead.contact', function ($cq) use ($like, $contactsTable) {
-                        $cq->where($contactsTable.'.firstname', 'like', $like)
-                            ->orWhere($contactsTable.'.lastname', 'like', $like)
-                            ->orWhere($contactsTable.'.company_name', 'like', $like)
-                            ->orWhere($contactsTable.'.phone', 'like', $like)
-                            ->orWhere($contactsTable.'.email', 'like', $like);
-                    });
+            $query->where(function ($q) use ($like, $contactsTable, $activitiesTable, $applyCallFilters) {
+                $q->whereHas('contact', function ($cq) use ($like, $contactsTable) {
+                    $cq->where($contactsTable.'.firstname', 'like', $like)
+                        ->orWhere($contactsTable.'.lastname', 'like', $like)
+                        ->orWhere($contactsTable.'.company_name', 'like', $like)
+                        ->orWhere($contactsTable.'.phone', 'like', $like)
+                        ->orWhere($contactsTable.'.email', 'like', $like);
+                })->orWhereHas('activities', function ($aq) use ($like, $activitiesTable, $applyCallFilters) {
+                    $applyCallFilters($aq)->where($activitiesTable.'.description', 'like', $like);
+                });
             });
         }
 
+        $latestCallAtSubquery = $applyCallFilters(
+            LeadActivity::query()
+                ->selectRaw("MAX({$activitiesTable}.start_date)")
+                ->whereColumn("{$activitiesTable}.lead_id", "{$leadsTable}.id")
+        );
+
+        $latestCallIdSubquery = $applyCallFilters(
+            LeadActivity::query()
+                ->selectRaw("MAX({$activitiesTable}.id)")
+                ->whereColumn("{$activitiesTable}.lead_id", "{$leadsTable}.id")
+        );
+
         $paginator = $query
-            ->orderByDesc($activitiesTable.'.start_date')
-            ->orderByDesc($activitiesTable.'.id')
-            ->with(['user', 'lead', 'lead.contact', 'lead.campaign', 'lead.stage', 'lead.activities'])
+            ->orderByDesc($latestCallAtSubquery)
+            ->orderByDesc($latestCallIdSubquery)
+            ->with(['contact', 'campaign', 'stage', 'activities.user'])
             ->paginate($perPage, ['*'], 'page', $page);
 
         return [
-            'data' => $paginator->getCollection()->map(function (LeadActivity $activity) {
-                $lead = $activity->lead;
-                $contact = $lead?->contact;
-                $completedCalls = $lead
-                    ? $lead->activities->filter(fn (LeadActivity $a) => $a->isCallAttempt())
-                    : collect();
+            'data' => $paginator->getCollection()->map(function (Lead $lead) use ($onlyMine, $userId, $outcome, $daysCutoff) {
+                $contact = $lead->contact;
+
+                $allCompletedCalls = $lead->activities
+                    ->filter(fn (LeadActivity $a) => $a->isCallAttempt())
+                    ->sortBy(fn (LeadActivity $a) => [$a->start_date?->getTimestamp() ?? 0, (int) $a->id])
+                    ->values();
+
+                $attemptNumberById = [];
+                foreach ($allCompletedCalls as $index => $attempt) {
+                    $attemptNumberById[(int) $attempt->id] = $index + 1;
+                }
+
+                $matchingCalls = $allCompletedCalls->filter(function (LeadActivity $a) use ($onlyMine, $userId, $outcome, $daysCutoff) {
+                    if ($onlyMine && $userId && (int) $a->created_by !== $userId) {
+                        return false;
+                    }
+
+                    if ($outcome === 'success' && ! $a->isSuccessfulCall()) {
+                        return false;
+                    }
+
+                    if ($outcome === 'failed' && ! $a->isFailedCall()) {
+                        return false;
+                    }
+
+                    if ($daysCutoff && (! $a->start_date || $a->start_date->lt($daysCutoff))) {
+                        return false;
+                    }
+
+                    return true;
+                })->sortByDesc(fn (LeadActivity $a) => [$a->start_date?->getTimestamp() ?? 0, (int) $a->id])->values();
+
+                if ($matchingCalls->isEmpty()) {
+                    $matchingCalls = $allCompletedCalls
+                        ->sortByDesc(fn (LeadActivity $a) => [$a->start_date?->getTimestamp() ?? 0, (int) $a->id])
+                        ->values();
+                }
+
+                /** @var LeadActivity $latestCall */
+                $latestCall = $matchingCalls->first();
+
+                $serializedCalls = $matchingCalls->map(fn (LeadActivity $a) => [
+                    'id' => (int) $a->id,
+                    'attempt_number' => $attemptNumberById[(int) $a->id] ?? 1,
+                    'outcome' => $a->callOutcome(),
+                    'description' => $a->description,
+                    'note' => $a->callNote(),
+                    'start_date' => $a->start_date?->toIso8601String(),
+                    'user_name' => $this->resolveUserName($a->user),
+                ])->values()->all();
 
                 return [
-                    'id' => (int) $activity->id,
-                    'lead_id' => (int) $activity->lead_id,
-                    'outcome' => $activity->callOutcome(),
-                    'description' => $activity->description,
-                    'note' => $activity->callNote(),
-                    'start_date' => $activity->start_date?->toIso8601String(),
-                    'user_name' => $this->resolveUserName($activity->user),
+                    'id' => (int) $latestCall->id,
+                    'lead_id' => (int) $lead->id,
+                    'outcome' => $latestCall->callOutcome(),
+                    'description' => $latestCall->description,
+                    'note' => $latestCall->callNote(),
+                    'start_date' => $latestCall->start_date?->toIso8601String(),
+                    'user_name' => $this->resolveUserName($latestCall->user),
                     'contact' => $contact ? [
                         'id' => (int) $contact->id,
                         'fullname' => trim(($contact->firstname ?? '').' '.($contact->lastname ?? '')),
@@ -641,12 +706,14 @@ class CallDashboardService
                         'email' => $contact->email,
                         'edit_url' => route('teamtnt.sales-management.contacts.edit', $contact->id),
                     ] : null,
-                    'campaign' => $lead?->campaign ? [
+                    'campaign' => $lead->campaign ? [
                         'id' => (int) $lead->campaign->id,
                         'name' => $lead->campaign->name,
                     ] : null,
-                    'lead_attempts_count' => $completedCalls->count(),
-                    'lead_is_reached' => $completedCalls->contains(fn (LeadActivity $a) => $a->isSuccessfulCall()),
+                    'lead_attempts_count' => $allCompletedCalls->count(),
+                    'lead_is_reached' => $allCompletedCalls->contains(fn (LeadActivity $a) => $a->isSuccessfulCall()),
+                    'calls_count' => count($serializedCalls),
+                    'calls' => $serializedCalls,
                 ];
             })->values()->all(),
             'meta' => [

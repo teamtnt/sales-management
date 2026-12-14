@@ -298,7 +298,12 @@ it('logs multiple unsuccessful attempts before a successful call without overwri
 
     $this->getJson(route('teamtnt.sales-management.dashboard.recent-calls', ['campaign_id' => $this->campaign->id, 'only_mine' => 1]))
         ->assertOk()
-        ->assertJsonPath('data.0.lead_id', $this->leadOne->id);
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.lead_id', $this->leadOne->id)
+        ->assertJsonPath('data.0.calls_count', 4)
+        ->assertJsonCount(4, 'data.0.calls')
+        ->assertJsonPath('data.0.calls.0.attempt_number', 4)
+        ->assertJsonPath('data.0.calls.0.outcome', 'success');
 });
 
 it('loads drawer details, stores notes, and prevents cross-lead activity deletion', function () {

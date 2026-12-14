@@ -176,6 +176,9 @@
     "Confirm Lost": "Als verloren speichern",
     "Contact moved to Lost!": "Kontakt als verloren markiert!",
     "Could not mark contact as lost.": "Kontakt konnte nicht als verloren markiert werden.",
+    "All call attempts": "Alle Anrufversuche",
+    "Show all attempts": "Alle Versuche anzeigen",
+    "Hide attempts": "Versuche ausblenden",
     "tour": {
         "kpi": {
             "title": "Ihre Tagesübersicht",
