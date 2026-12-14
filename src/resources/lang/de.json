@@ -179,6 +179,9 @@
     "All call attempts": "Alle Anrufversuche",
     "Show all attempts": "Alle Versuche anzeigen",
     "Hide attempts": "Versuche ausblenden",
+    "days_short": "T",
+    "Email / Phone": "E-Mail / Telefon",
+    "Email or Phone": "E-Mail oder Telefon",
     "tour": {
         "kpi": {
             "title": "Ihre Tagesübersicht",

@@ -11,18 +11,26 @@ import {createI18n} from 'vue-i18n'
 import mitt from 'mitt';
 
 // Translations
-import translations from '../lang/de.json';
+import deTranslations from '../lang/de.json';
+import enTranslations from '../lang/en.json';
 
-const messages = {
-    de: translations,
-}
+const detectedLocale = (document.documentElement.lang || 'en')
+    .trim()
+    .substring(0, 2)
+    .toLowerCase() || 'en';
+
 const i18n = createI18n({
-    locale: 'de',
+    legacy: false,
+    globalInjection: true,
+    locale: detectedLocale,
     fallbackLocale: 'en',
-    messages
-})
-
-i18n.global.locale = document.documentElement.lang.substring(0, 2);
+    missingWarn: false,
+    fallbackWarn: false,
+    messages: {
+        de: deTranslations,
+        en: enTranslations,
+    },
+});
 
 // Components
 import WorkFlow from './components/Workflow/WorkFlow.vue';

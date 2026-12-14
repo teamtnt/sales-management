@@ -1,0 +1,43 @@
+{
+    "days_short": "d",
+    "tour": {
+        "kpi": {
+            "title": "Your Daily Overview",
+            "desc": "These 4 cards show at a glance what needs attention today. Click any card to jump directly to the matching list below.",
+            "b1": "Open Calls: new (0 attempts) vs. follow up (already tried, not yet reached).",
+            "b2": "Called Today: all call attempts logged today by the team and your own share.",
+            "b3": "Successfully Reached: share of contacts that have already been reached.",
+            "b4": "Due Callbacks: scheduled callbacks due today or overdue."
+        },
+        "campaigns": {
+            "title": "Campaign Overview",
+            "desc": "Shows all active campaigns that include a Phone Call stage, along with their progress. Click a row to filter the call list below to that campaign."
+        },
+        "stats": {
+            "title": "Call Statistics",
+            "desc": "The chart displays all logged calls per day (Green = Reached, Amber = Not reached). Use the controls above to switch between 7, 14, or 30 days and between \"All\" and \"Mine\"."
+        },
+        "tabs": {
+            "title": "Call List Views",
+            "desc": "Switch between your working lists here:",
+            "b1": "To Call: all contacts in Phone Call stages that have not been reached yet.",
+            "b2": "Callbacks: contacts with a scheduled callback date.",
+            "b3": "Reached: contacts where a call has already succeeded.",
+            "b4": "Recent Calls: chronological log grouped by contact (who called whom and when)."
+        },
+        "filters": {
+            "title": "Search & Filter",
+            "desc": "Search by name, company, phone number, or email, filter by campaign, or filter by how many times a contact has been called (0, 1–2, or 3+ attempts)."
+        },
+        "actions": {
+            "title": "Log Calls (As Often As Needed)",
+            "desc": "Every click records a new call attempt — the counter stays reusable:",
+            "b1": "Not reached [N]: logs an unsuccessful attempt and increments the counter by +1. The contact stays on your list.",
+            "b2": "Reached: marks the contact as successfully reached and moves them from the open list into \"Reached\"."
+        },
+        "details": {
+            "title": "Details, Notes & Callbacks",
+            "desc": "Click \"Details\" (or the contact name) to open the side panel with full contact info, call notes, quick callback presets (Tomorrow, +3 Days, +1 Week), full call history, notes, and the option to mark a contact as Lost."
+        }
+    }
+}

@@ -4,7 +4,7 @@ import axios from 'axios';
 import { useI18n } from 'vue-i18n';
 import { getCampaignPillStyle } from './campaignColors';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const props = defineProps({
     modelValue: {
@@ -77,13 +77,15 @@ const contactInitials = computed(() => {
     return (first + last).toUpperCase();
 });
 
+const dateLocale = computed(() => (locale.value === 'de' ? 'de-DE' : 'en-GB'));
+
 const preferredContactLabel = computed(() => {
     const method = lead.value?.preferred_contact_method;
     if (!method) return null;
     return {
-        email: 'E-Mail',
-        phone: 'Telefon',
-        email_and_phone: 'E-Mail oder Telefon',
+        email: t('Email'),
+        phone: t('Phone'),
+        email_and_phone: t('Email or Phone'),
     }[method] || null;
 });
 
@@ -91,7 +93,7 @@ const formatDateTime = (val) => {
     if (!val) return '';
     const date = typeof val === 'number' ? new Date(val * 1000) : new Date(val);
     if (Number.isNaN(date.getTime())) return '';
-    return new Intl.DateTimeFormat('de-DE', {
+    return new Intl.DateTimeFormat(dateLocale.value, {
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',

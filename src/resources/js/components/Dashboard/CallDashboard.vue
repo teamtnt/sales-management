@@ -7,7 +7,7 @@ import LeadCallDrawer from './LeadCallDrawer.vue';
 import CallDashboardTour from './CallDashboardTour.vue';
 import { getCampaignColor, getCampaignPillStyle, getCampaignChipStyle } from './campaignColors';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const props = defineProps({
     initialSummary: {
@@ -187,11 +187,13 @@ const chartPeriodTotal = computed(() => {
     return successful + failed;
 });
 
+const dateLocale = computed(() => (locale.value === 'de' ? 'de-DE' : 'en-GB'));
+
 const formatDateTime = (val) => {
     if (!val) return '';
     const date = new Date(val);
     if (Number.isNaN(date.getTime())) return '';
-    return new Intl.DateTimeFormat('de-DE', {
+    return new Intl.DateTimeFormat(dateLocale.value, {
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',
@@ -204,7 +206,7 @@ const formatShortDateTime = (val) => {
     if (!val) return '';
     const date = new Date(val);
     if (Number.isNaN(date.getTime())) return '';
-    return new Intl.DateTimeFormat('de-DE', {
+    return new Intl.DateTimeFormat(dateLocale.value, {
         day: '2-digit',
         month: '2-digit',
         hour: '2-digit',
@@ -221,9 +223,9 @@ const attemptBadgeClass = (lead) => {
 
 const preferredLabel = (method) => {
     return {
-        email: 'E-Mail',
-        phone: 'Telefon',
-        email_and_phone: 'E-Mail / Telefon',
+        email: t('Email'),
+        phone: t('Phone'),
+        email_and_phone: t('Email / Phone'),
     }[method] || null;
 };
 
@@ -743,7 +745,7 @@ onBeforeUnmount(() => {
                                     :class="{ 'cd-segmented-btn--active': chartDays === d }"
                                     @click="setChartDays(d)"
                                 >
-                                    {{ d }}T
+                                    {{ d }}{{ t('days_short') }}
                                 </button>
                             </div>
                             <div class="cd-segmented" role="group">
