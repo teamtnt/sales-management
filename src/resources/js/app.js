@@ -33,6 +33,7 @@ import MultiSelectList from "./components/MultiSelectList/MultiSelectList.vue";
 import Notes from "./components/Notes/Notes.vue";
 import Activities from "./components/Notes/Activities.vue";
 import OpenClicksChart from "./components/Dashboard/OpenClicksChart.vue";
+import CallDashboard from "./components/Dashboard/CallDashboard.vue";
 import LeadCampaign from "./components/Lead/LeadCampaign.vue";
 
 const emitter = mitt();
@@ -46,6 +47,7 @@ const app = createApp({
         Notes,
         Activities,
         OpenClicksChart,
+        CallDashboard,
         LeadCampaign,
     }
 })

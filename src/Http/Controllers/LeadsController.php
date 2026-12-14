@@ -97,9 +97,28 @@ class LeadsController extends Controller
             ]);
         }
 
+        // An automated sequence passes the stages it expects the lead to still be in. If someone moved
+        // the lead by hand in the meantime, the lead is left alone, so a sequence never undoes a
+        // manual decision such as Won or Lost. This check skips the closed-stage redirect below:
+        // the caller asked about this lead, not about another active lead of the same contact.
+        $hasExpectedStages = $request->filled('expected_stage_ids');
+
+        if ($hasExpectedStages) {
+            $expectedStageIds = array_map('intval', (array) $request->get('expected_stage_ids'));
+
+            if (! in_array((int) $lead->pipeline_stage_id, $expectedStageIds, true)) {
+                return response()->json([
+                    'ignored'          => true,
+                    'reason'           => 'unexpected_stage',
+                    'lead_id'          => $lead->id,
+                    'current_stage_id' => (int) $lead->pipeline_stage_id,
+                ]);
+            }
+        }
+
         $closedStageIds = $request->get('closed_stage_ids', []);
 
-        if (in_array((int) $lead->pipeline_stage_id, $closedStageIds)) {
+        if (! $hasExpectedStages && in_array((int) $lead->pipeline_stage_id, $closedStageIds)) {
             $activeLead = Lead::where('campaign_id', $lead->campaign_id)
                 ->where('contact_id', $lead->contact_id)
                 ->whereNotIn('pipeline_stage_id', $closedStageIds)

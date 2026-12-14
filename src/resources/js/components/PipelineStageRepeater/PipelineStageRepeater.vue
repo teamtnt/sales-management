@@ -19,6 +19,19 @@
                                 Phone Call Stage
                             </label>
                         </div>
+                        <div class="form-check form-switch mb-0">
+                            <input type="hidden" :name="`pipeline_stages[${index}][properties][lost]`" value="0">
+                            <input class="form-check-input" type="checkbox" :id="`lost_${index}`"
+                                   :name="`pipeline_stages[${index}][properties][lost]`"
+                                   v-model="pipelineStage.properties.lost"
+                                   :true-value="1"
+                                   :false-value="0"
+                                   value="1"
+                                   style="cursor: pointer;">
+                            <label class="form-check-label text-muted" :for="`lost_${index}`" style="font-size: 0.85rem; cursor: pointer;">
+                                Lost Stage
+                            </label>
+                        </div>
                         <div>
                             <button class="btn text-danger btn-lg border-0 p-0"
                                     @click.prevent="removeStage(pipelineStage)"
@@ -79,7 +92,7 @@ const props = defineProps({
 })
 
 const pipelineStages = ref([
-    {name: "Default", description: "This is some description", color: "#366dc7", properties: { phone_call: false }}
+    {name: "Default", description: "This is some description", color: "#366dc7", properties: { phone_call: false, lost: false }}
 ]);
 
 onMounted(() => {
@@ -87,7 +100,11 @@ onMounted(() => {
         pipelineStages.value = props.stages.map(stage => {
             return {
                 ...stage,
-                properties: stage.properties || { phone_call: false }
+                properties: {
+                    phone_call: false,
+                    lost: false,
+                    ...(stage.properties || {})
+                }
             }
         });
     }
@@ -98,7 +115,7 @@ const addStage = () => {
         name: "", 
         description: "", 
         color: "#366dc7", 
-        properties: { phone_call: false }
+        properties: { phone_call: false, lost: false }
     });
 }
 

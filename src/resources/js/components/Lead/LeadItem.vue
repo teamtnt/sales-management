@@ -120,70 +120,70 @@ const isPhoneCallStage = computed(() => {
     return val == 1 || val === true || val === 'on';
 });
 
-const phoneCallStatus = computed(() => {
+const callAttempts = computed(() => {
     if (!props.lead.activities || !props.lead.activities.length) {
-        return null;
+        return [];
     }
-    const callActivity = props.lead.activities.find(
+    return props.lead.activities.filter(
         activity => activity.type === 'Call' &&
         (activity.is_done == 1 || activity.is_done === true) &&
-        (activity.description === 'Telefonat erfolgreich' || activity.description === 'Telefonat nicht erfolgreich')
+        activity.description &&
+        (activity.description.startsWith('Telefonat erfolgreich') || activity.description.startsWith('Telefonat nicht erfolgreich'))
     );
-    return callActivity ? callActivity.description : null;
 });
 
-const existingCallActivity = computed(() => {
-    if (!props.lead.activities || !props.lead.activities.length) {
+const failedAttemptsCount = computed(() => {
+    return callAttempts.value.filter(
+        activity => activity.description.startsWith('Telefonat nicht erfolgreich')
+    ).length;
+});
+
+const successfulCallActivity = computed(() => {
+    return callAttempts.value.find(
+        activity => activity.description.startsWith('Telefonat erfolgreich')
+    ) || null;
+});
+
+const lastAttemptDate = computed(() => {
+    const latest = callAttempts.value[0];
+    if (!latest || !latest.start_date) {
         return null;
     }
-    return props.lead.activities.find(
-        activity => activity.type === 'Call' &&
-        (activity.description === 'Telefonat erfolgreich' || activity.description === 'Telefonat nicht erfolgreich')
-    );
+    const date = parseDate(latest.start_date);
+    return new Intl.DateTimeFormat('de-DE', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+    }).format(date);
+});
+
+const phoneCallStatus = computed(() => {
+    return successfulCallActivity.value ? 'Telefonat erfolgreich' : null;
 });
 
 const logCallActivity = async (isSuccessful) => {
     const description = isSuccessful ? 'Telefonat erfolgreich' : 'Telefonat nicht erfolgreich';
     try {
-        let response;
-        if (existingCallActivity.value) {
-            const url = data.route.activities.update
-                .replace(':leadId', props.lead.id)
-                .replace(':activityId', existingCallActivity.value.id);
-            response = await axios.put(url, {
-                description: description,
-                is_done: 1
-            });
-        } else {
-            const url = data.route.activities.store.replace(':leadId', props.lead.id);
-            response = await axios.post(url, {
-                lead_id: props.lead.id,
-                activity_type: 'Call',
-                activity_start_date: new Date().toISOString().slice(0, 19).replace('T', ' '),
-                description: description,
-                is_done: 1
-            });
-        }
+        const url = data.route.activities.store.replace(':leadId', props.lead.id);
+        const response = await axios.post(url, {
+            lead_id: props.lead.id,
+            activity_type: 'Call',
+            description: description,
+            is_done: 1
+        });
 
         if (response.status === 200) {
             if (!props.lead.activities) {
                 props.lead.activities = [];
             }
 
-            if (existingCallActivity.value) {
-                const idx = props.lead.activities.findIndex(act => act.id === response.data.leadActivity.id);
-                if (idx !== -1) {
-                    props.lead.activities[idx] = response.data.leadActivity;
-                }
-            } else {
-                props.lead.activities.unshift(response.data.leadActivity);
-            }
-
+            props.lead.activities.unshift(response.data.leadActivity);
             props.lead.activities = [...props.lead.activities];
 
             window.notyf.open({
                 type: 'success',
-                message: 'Aktivität gespeichert!',
+                message: isSuccessful ? 'Telefonat erfolgreich gespeichert!' : 'Anrufversuch gespeichert!',
                 duration: '2500',
                 ripple: true,
                 position: 'bottom right',
@@ -226,14 +226,7 @@ const isPhoneCallCompleted = computed(() => {
 });
 
 const phoneCallCompletedDate = computed(() => {
-    if (!props.lead.activities || !props.lead.activities.length) {
-        return null;
-    }
-    const callActivity = props.lead.activities.find(
-        activity => activity.type === 'Call' &&
-        (activity.is_done == 1 || activity.is_done === true) &&
-        (activity.description === 'Telefonat erfolgreich' || activity.description === 'Telefonat nicht erfolgreich')
-    );
+    const callActivity = successfulCallActivity.value;
     if (!callActivity || !callActivity.start_date) {
         return null;
     }
@@ -381,18 +374,32 @@ const cardClass = computed(() => {
 
         <!-- Phone Call Stage UI -->
         <div v-if="isPhoneCallStage" class="mt-2 border-top pt-2">
+            <div v-if="callAttempts.length > 0" class="d-flex justify-content-between align-items-center text-muted mb-2" style="font-size: 0.78rem;">
+                <span>{{ callAttempts.length }} {{ callAttempts.length === 1 ? 'Versuch' : 'Versuche' }}</span>
+                <span v-if="lastAttemptDate">Letzter: {{ lastAttemptDate }}</span>
+            </div>
             <div v-if="phoneCallStatus" class="d-flex flex-column align-items-center gap-1">
                 <span class="text-success fw-bold" style="font-size: 0.85rem;">
-                    Vollendet: {{ phoneCallCompletedDate }}
+                    Erreicht: {{ phoneCallCompletedDate }}
                 </span>
-                <span class="badge w-100 py-2 fs-7 bg-success">
-                    <i class="fas me-1 fa-phone-alt"></i>
-                    {{ phoneCallStatus }}
-                </span>
+                <div class="d-flex gap-1 w-100">
+                    <span class="badge flex-grow-1 py-2 fs-7 bg-success d-flex align-items-center justify-content-center">
+                        <i class="fas me-1 fa-phone-alt"></i>
+                        {{ phoneCallStatus }}
+                    </span>
+                    <button @click="logCallActivity(false)" class="btn btn-sm btn-outline-warning py-1" title="Weiteren Anrufversuch protokollieren">
+                        +1
+                    </button>
+                </div>
             </div>
-            <div v-else class="d-flex gap-2">
-                <button @click="logCallActivity(true)" class="btn btn-sm btn-success w-100 py-1" title="Telefonat erfolgreich">
-                    <i class="fas fa-phone-alt me-1"></i> Erfolgreich
+            <div v-else class="d-flex gap-1">
+                <button @click="logCallActivity(false)" class="btn btn-sm btn-outline-warning flex-grow-1 py-1" title="Nicht erreicht">
+                    <i class="fas fa-phone-slash me-1"></i>
+                    <span>Nicht erreicht</span>
+                    <span v-if="failedAttemptsCount > 0" class="badge bg-warning text-dark ms-1">{{ failedAttemptsCount }}</span>
+                </button>
+                <button @click="logCallActivity(true)" class="btn btn-sm btn-success flex-grow-1 py-1" title="Telefonat erfolgreich">
+                    <i class="fas fa-phone-alt me-1"></i> Erreicht
                 </button>
             </div>
         </div>

@@ -17,4 +17,5 @@ return [
         'logo' => 'https://app.primeros.de/assets/img/logo.png'
     ],
     'policy' => \Teamtnt\SalesManagement\Policies\SalesManagementPolicy::class,
+    'offer_url' => env('SALES_MANAGEMENT_OFFER_URL', null),
 ];

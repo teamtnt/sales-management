@@ -37,7 +37,7 @@ class LeadActivitiesController extends Controller
         $request->validate([
             'description' => 'nullable|string',
             'activity_type' => 'required|string|max:255',
-            'activity_start_date' => 'required',
+            'activity_start_date' => 'nullable|date',
             'lead_id' => 'required|integer',
         ], [], [
             'description' => 'Beschreibung',
@@ -46,12 +46,18 @@ class LeadActivitiesController extends Controller
             'lead_id' => 'Lead',
         ]);
 
+        $appTz = (string) config('app.timezone');
+
         $leadActivity = LeadActivity::create([
             'lead_id' => $request->get('lead_id'),
             'created_by' => auth()->id(),
             'description' => $request->get('description'),
-            'start_date' => $request->get('activity_start_date') ? Carbon::parse($request->get('activity_start_date')) : null,
-            'end_date' => $request->get('activity_end_date') ? Carbon::parse($request->get('activity_end_date')) : null,
+            'start_date' => $request->filled('activity_start_date')
+                ? Carbon::parse($request->get('activity_start_date'), $appTz)->setTimezone($appTz)
+                : Carbon::now($appTz),
+            'end_date' => $request->filled('activity_end_date')
+                ? Carbon::parse($request->get('activity_end_date'), $appTz)->setTimezone($appTz)
+                : null,
             'type' => $request->get('activity_type'),
             'is_done' => $request->get('is_done', 0),
         ]);
