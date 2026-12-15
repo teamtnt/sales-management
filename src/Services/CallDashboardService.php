@@ -53,6 +53,19 @@ class CallDashboardService
         return $user->full_name ?: ($user->name ?: ($user->email ?: null));
     }
 
+    public function resolveUserInitials(?string $name): string
+    {
+        $parts = preg_split('/\s+/', trim((string) $name), -1, PREG_SPLIT_NO_EMPTY);
+        if (empty($parts)) {
+            return 'U';
+        }
+
+        $first = mb_substr($parts[0], 0, 1);
+        $last = count($parts) > 1 ? mb_substr($parts[count($parts) - 1], 0, 1) : '';
+
+        return mb_strtoupper($first.$last);
+    }
+
     /**
      * Check whether the given user is assigned to at least one non-closed campaign
      * that has a Phone Call stage.
@@ -258,6 +271,24 @@ class CallDashboardService
             ->where($activitiesTable.'.start_date', '>=', $periodStart)
             ->count();
 
+        $toDoTodayTotal = $this->applyTodayTodoScope(clone $phoneLeadsQuery, $userId, false, false)->count();
+        $toDoTodayIncludingCalled = $this->applyTodayTodoScope(clone $phoneLeadsQuery, $userId, false, true)->count();
+        $toDoTodayCalledToday = max(0, $toDoTodayIncludingCalled - $toDoTodayTotal);
+
+        $assignedToMeTotal = $userId
+            ? (clone $phoneLeadsQuery)
+                ->where($leadsTable.'.assigned_to', $userId)
+                ->whereNotExists(function ($sub) use ($activitiesTable, $leadsTable, $successLike) {
+                    $sub->selectRaw('1')
+                        ->from($activitiesTable)
+                        ->whereColumn($activitiesTable.'.lead_id', $leadsTable.'.id')
+                        ->where($activitiesTable.'.type', LeadActivity::ACTIVITY_TYPE_CALL)
+                        ->where($activitiesTable.'.is_done', 1)
+                        ->where($activitiesTable.'.description', 'like', $successLike);
+                })
+                ->count()
+            : 0;
+
         return [
             'to_call_total' => $toCallTotal,
             'to_call_never_tried' => $toCallNeverTried,
@@ -273,6 +304,9 @@ class CallDashboardService
             'callbacks_total' => $callbacksTotal,
             'callbacks_due_today' => $callbacksDueToday,
             'callbacks_overdue' => $callbacksOverdue,
+            'to_do_today_total' => $toDoTodayTotal,
+            'to_do_today_called_today' => $toDoTodayCalledToday,
+            'assigned_to_me_total' => $assignedToMeTotal,
         ];
     }
 
@@ -452,17 +486,152 @@ class CallDashboardService
     }
 
     /**
-     * Return paginated leads for the Call Queue ('open' | 'callbacks' | 'reached').
+     * Scope a leads query (DB Builder or Eloquent) to the "To Do Today" worklist.
+     */
+    protected function applyTodayTodoScope($query, ?int $userId, bool $allTeam = false, bool $includeCalledToday = false)
+    {
+        $leadsTable = $this->table('leads');
+        $activitiesTable = $this->table('lead_activities');
+        $successLike = LeadActivity::CALL_OUTCOME_SUCCESS.'%';
+        $failedLike = LeadActivity::CALL_OUTCOME_FAILED.'%';
+        $todayStart = Carbon::today()->startOfDay()->toDateTimeString();
+        $todayEnd = Carbon::today()->endOfDay()->toDateTimeString();
+
+        // Only open (unreached) leads
+        $query->whereNotExists(function ($sub) use ($activitiesTable, $leadsTable, $successLike) {
+            $sub->selectRaw('1')
+                ->from($activitiesTable)
+                ->whereColumn($activitiesTable.'.lead_id', $leadsTable.'.id')
+                ->where($activitiesTable.'.type', LeadActivity::ACTIVITY_TYPE_CALL)
+                ->where($activitiesTable.'.is_done', 1)
+                ->where($activitiesTable.'.description', 'like', $successLike);
+        });
+
+        // Ownership / relevance filter
+        if (! $allTeam) {
+            if (! $userId) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->where(function ($ownerQ) use ($leadsTable, $activitiesTable, $userId, $successLike, $failedLike, $todayEnd) {
+                    $ownerQ->where($leadsTable.'.assigned_to', $userId)
+                        ->orWhereExists(function ($cbSub) use ($activitiesTable, $leadsTable, $userId, $todayEnd) {
+                            $cbSub->selectRaw('1')
+                                ->from($activitiesTable)
+                                ->whereColumn($activitiesTable.'.lead_id', $leadsTable.'.id')
+                                ->where($activitiesTable.'.type', LeadActivity::ACTIVITY_TYPE_CALL)
+                                ->where(function ($doneQ) use ($activitiesTable) {
+                                    $doneQ->where($activitiesTable.'.is_done', 0)
+                                        ->orWhereNull($activitiesTable.'.is_done');
+                                })
+                                ->whereNotNull($activitiesTable.'.start_date')
+                                ->where($activitiesTable.'.start_date', '<=', $todayEnd)
+                                ->where($activitiesTable.'.created_by', $userId);
+                        })
+                        ->orWhere(function ($legacyQ) use ($leadsTable, $activitiesTable, $userId, $successLike, $failedLike) {
+                            $legacyQ->whereNull($leadsTable.'.assigned_to')
+                                ->whereExists(function ($callSub) use ($activitiesTable, $leadsTable, $userId, $successLike, $failedLike) {
+                                    $callSub->selectRaw('1')
+                                        ->from($activitiesTable.' as la')
+                                        ->whereColumn('la.lead_id', $leadsTable.'.id')
+                                        ->where('la.type', LeadActivity::ACTIVITY_TYPE_CALL)
+                                        ->where('la.is_done', 1)
+                                        ->where('la.description', 'like', $failedLike)
+                                        ->where('la.created_by', $userId)
+                                        ->whereNotExists(function ($newerSub) use ($activitiesTable, $successLike, $failedLike) {
+                                            $newerSub->selectRaw('1')
+                                                ->from($activitiesTable.' as la2')
+                                                ->whereColumn('la2.lead_id', 'la.lead_id')
+                                                ->where('la2.type', LeadActivity::ACTIVITY_TYPE_CALL)
+                                                ->where('la2.is_done', 1)
+                                                ->where(function ($typeQ) use ($successLike, $failedLike) {
+                                                    $typeQ->where('la2.description', 'like', $successLike)
+                                                        ->orWhere('la2.description', 'like', $failedLike);
+                                                })
+                                                ->where(function ($cmpQ) {
+                                                    $cmpQ->whereColumn('la2.start_date', '>', 'la.start_date')
+                                                        ->orWhere(function ($tieQ) {
+                                                            $tieQ->whereColumn('la2.start_date', 'la.start_date')
+                                                                ->whereColumn('la2.id', '>', 'la.id');
+                                                        });
+                                                });
+                                        });
+                                });
+                        });
+                });
+            }
+        } else {
+            $query->where(function ($teamQ) use ($leadsTable, $activitiesTable, $failedLike, $todayEnd) {
+                $teamQ->whereNotNull($leadsTable.'.assigned_to')
+                    ->orWhereExists(function ($cbSub) use ($activitiesTable, $leadsTable, $todayEnd) {
+                        $cbSub->selectRaw('1')
+                            ->from($activitiesTable)
+                            ->whereColumn($activitiesTable.'.lead_id', $leadsTable.'.id')
+                            ->where($activitiesTable.'.type', LeadActivity::ACTIVITY_TYPE_CALL)
+                            ->where(function ($doneQ) use ($activitiesTable) {
+                                $doneQ->where($activitiesTable.'.is_done', 0)
+                                    ->orWhereNull($activitiesTable.'.is_done');
+                            })
+                            ->whereNotNull($activitiesTable.'.start_date')
+                            ->where($activitiesTable.'.start_date', '<=', $todayEnd);
+                    })
+                    ->orWhereExists(function ($failedSub) use ($activitiesTable, $leadsTable, $failedLike) {
+                        $failedSub->selectRaw('1')
+                            ->from($activitiesTable)
+                            ->whereColumn($activitiesTable.'.lead_id', $leadsTable.'.id')
+                            ->where($activitiesTable.'.type', LeadActivity::ACTIVITY_TYPE_CALL)
+                            ->where($activitiesTable.'.is_done', 1)
+                            ->where($activitiesTable.'.description', 'like', $failedLike);
+                    });
+            });
+        }
+
+        // Done-for-today cooldown unless explicitly requested or a callback is due today/overdue
+        if (! $includeCalledToday) {
+            $query->where(function ($pendingQ) use ($activitiesTable, $leadsTable, $successLike, $failedLike, $todayStart, $todayEnd) {
+                $pendingQ->whereNotExists(function ($calledTodaySub) use ($activitiesTable, $leadsTable, $successLike, $failedLike, $todayStart, $todayEnd) {
+                    $calledTodaySub->selectRaw('1')
+                        ->from($activitiesTable)
+                        ->whereColumn($activitiesTable.'.lead_id', $leadsTable.'.id')
+                        ->where($activitiesTable.'.type', LeadActivity::ACTIVITY_TYPE_CALL)
+                        ->where($activitiesTable.'.is_done', 1)
+                        ->where(function ($descQ) use ($activitiesTable, $successLike, $failedLike) {
+                            $descQ->where($activitiesTable.'.description', 'like', $successLike)
+                                ->orWhere($activitiesTable.'.description', 'like', $failedLike);
+                        })
+                        ->whereBetween($activitiesTable.'.start_date', [$todayStart, $todayEnd]);
+                })->orWhereExists(function ($dueCbSub) use ($activitiesTable, $leadsTable, $todayEnd) {
+                    $dueCbSub->selectRaw('1')
+                        ->from($activitiesTable)
+                        ->whereColumn($activitiesTable.'.lead_id', $leadsTable.'.id')
+                        ->where($activitiesTable.'.type', LeadActivity::ACTIVITY_TYPE_CALL)
+                        ->where(function ($doneQ) use ($activitiesTable) {
+                            $doneQ->where($activitiesTable.'.is_done', 0)
+                                ->orWhereNull($activitiesTable.'.is_done');
+                        })
+                        ->whereNotNull($activitiesTable.'.start_date')
+                        ->where($activitiesTable.'.start_date', '<=', $todayEnd);
+                });
+            });
+        }
+
+        return $query;
+    }
+
+    /**
+     * Return paginated leads for the Call Queue ('today' | 'open' | 'callbacks' | 'reached').
      */
     public function getCallQueue(array $filters): array
     {
-        $tab = in_array($filters['tab'] ?? 'open', ['open', 'callbacks', 'reached'], true)
+        $tab = in_array($filters['tab'] ?? 'open', ['today', 'open', 'callbacks', 'reached'], true)
             ? $filters['tab']
             : 'open';
         $userId = isset($filters['user_id']) ? (int) $filters['user_id'] : null;
         $onlyMyCampaigns = (bool) ($filters['only_my_campaigns'] ?? false);
         $campaignId = ! empty($filters['campaign_id']) ? (int) $filters['campaign_id'] : null;
         $attempts = (string) ($filters['attempts'] ?? 'all');
+        $assignee = (string) ($filters['assignee'] ?? 'all');
+        $includeCalledToday = (bool) ($filters['include_called_today'] ?? false);
+        $allTeam = (bool) ($filters['all_team'] ?? false);
         $search = trim((string) ($filters['search'] ?? ''));
         $perPage = max(10, min(50, (int) ($filters['per_page'] ?? 20)));
         $page = max(1, (int) ($filters['page'] ?? 1));
@@ -478,12 +647,15 @@ class CallDashboardService
         $activitiesTable = $this->table('lead_activities');
         $contactsTable = $this->table('contacts');
         $successLike = LeadActivity::CALL_OUTCOME_SUCCESS.'%';
+        $failedLike = LeadActivity::CALL_OUTCOME_FAILED.'%';
 
         $query = Lead::query()
             ->whereIn($leadsTable.'.campaign_id', $campaignIds)
             ->whereIn($leadsTable.'.pipeline_stage_id', $phoneCallStageIds);
 
-        if ($tab === 'callbacks') {
+        if ($tab === 'today') {
+            $this->applyTodayTodoScope($query, $userId, $allTeam, $includeCalledToday);
+        } elseif ($tab === 'callbacks') {
             $query->whereHas('activities', fn ($q) => $q->openCallbacks());
         } elseif ($tab === 'open') {
             $query->whereDoesntHave('activities', function ($q) use ($successLike) {
@@ -495,8 +667,19 @@ class CallDashboardService
             });
         }
 
+        if ($tab !== 'today') {
+            if ($assignee === 'unassigned') {
+                $query->whereNull($leadsTable.'.assigned_to');
+            } elseif ($assignee === 'mine') {
+                if ($userId) {
+                    $query->where($leadsTable.'.assigned_to', $userId);
+                } else {
+                    $query->whereRaw('1 = 0');
+                }
+            }
+        }
+
         // Attempts filter using subquery count of completed calls
-        $failedLike = LeadActivity::CALL_OUTCOME_FAILED.'%';
         $attemptsSubquery = "(SELECT COUNT(*) FROM {$activitiesTable} WHERE {$activitiesTable}.lead_id = {$leadsTable}.id AND {$activitiesTable}.type = ? AND {$activitiesTable}.is_done = 1 AND ({$activitiesTable}.description LIKE ? OR {$activitiesTable}.description LIKE ?))";
         if ($attempts === 'none') {
             $query->whereRaw("{$attemptsSubquery} = 0", [LeadActivity::ACTIVITY_TYPE_CALL, $successLike, $failedLike]);
@@ -522,26 +705,59 @@ class CallDashboardService
         }
 
         // Ordering
-        if ($tab === 'callbacks') {
+        if ($tab === 'today') {
+            $todayStart = Carbon::today()->startOfDay()->toDateTimeString();
+            $todayEnd = Carbon::today()->endOfDay()->toDateTimeString();
+            $openCbMinSql = "(SELECT MIN({$activitiesTable}.start_date) FROM {$activitiesTable} WHERE {$activitiesTable}.lead_id = {$leadsTable}.id AND {$activitiesTable}.type = ? AND ({$activitiesTable}.is_done = 0 OR {$activitiesTable}.is_done IS NULL) AND {$activitiesTable}.start_date IS NOT NULL AND {$activitiesTable}.start_date <= ?)";
+            $calledTodayExistsSql = "EXISTS (SELECT 1 FROM {$activitiesTable} WHERE {$activitiesTable}.lead_id = {$leadsTable}.id AND {$activitiesTable}.type = ? AND {$activitiesTable}.is_done = 1 AND ({$activitiesTable}.description LIKE ? OR {$activitiesTable}.description LIKE ?) AND {$activitiesTable}.start_date BETWEEN ? AND ?)";
+            $dueCbExistsSql = "EXISTS (SELECT 1 FROM {$activitiesTable} WHERE {$activitiesTable}.lead_id = {$leadsTable}.id AND {$activitiesTable}.type = ? AND ({$activitiesTable}.is_done = 0 OR {$activitiesTable}.is_done IS NULL) AND {$activitiesTable}.start_date IS NOT NULL AND {$activitiesTable}.start_date <= ?)";
+            $overdueCbExistsSql = "EXISTS (SELECT 1 FROM {$activitiesTable} WHERE {$activitiesTable}.lead_id = {$leadsTable}.id AND {$activitiesTable}.type = ? AND ({$activitiesTable}.is_done = 0 OR {$activitiesTable}.is_done IS NULL) AND {$activitiesTable}.start_date IS NOT NULL AND {$activitiesTable}.start_date < ?)";
+            $lastCallSql = "(SELECT MAX({$activitiesTable}.start_date) FROM {$activitiesTable} WHERE {$activitiesTable}.lead_id = {$leadsTable}.id AND {$activitiesTable}.type = ? AND {$activitiesTable}.is_done = 1 AND ({$activitiesTable}.description LIKE ? OR {$activitiesTable}.description LIKE ?))";
+
+            // 1) Actionable items before already-called-today items
+            $query->orderByRaw(
+                "(CASE WHEN (NOT {$calledTodayExistsSql}) OR {$dueCbExistsSql} THEN 0 ELSE 1 END) ASC",
+                [LeadActivity::ACTIVITY_TYPE_CALL, $successLike, $failedLike, $todayStart, $todayEnd, LeadActivity::ACTIVITY_TYPE_CALL, $todayEnd]
+            );
+
+            // 2) Overdue callbacks -> due-today callbacks -> retry leads -> assigned new leads
+            $query->orderByRaw(
+                "(CASE WHEN {$overdueCbExistsSql} THEN 0 WHEN {$dueCbExistsSql} THEN 1 WHEN {$attemptsSubquery} > 0 THEN 2 ELSE 3 END) ASC",
+                [LeadActivity::ACTIVITY_TYPE_CALL, $todayStart, LeadActivity::ACTIVITY_TYPE_CALL, $todayEnd, LeadActivity::ACTIVITY_TYPE_CALL, $successLike, $failedLike]
+            );
+
+            // 3) Earliest callback first, then oldest last call first, then assigned_at / id
+            $query->orderByRaw("COALESCE({$openCbMinSql}, '9999-12-31 23:59:59') ASC", [LeadActivity::ACTIVITY_TYPE_CALL, $todayEnd])
+                ->orderByRaw("COALESCE({$lastCallSql}, '9999-12-31 23:59:59') ASC", [LeadActivity::ACTIVITY_TYPE_CALL, $successLike, $failedLike])
+                ->orderByRaw("COALESCE({$leadsTable}.assigned_at, '9999-12-31 23:59:59') ASC")
+                ->orderByDesc($leadsTable.'.id');
+        } elseif ($tab === 'callbacks') {
             $nextCbSql = "(SELECT MIN({$activitiesTable}.start_date) FROM {$activitiesTable} WHERE {$activitiesTable}.lead_id = {$leadsTable}.id AND {$activitiesTable}.type = ? AND ({$activitiesTable}.is_done = 0 OR {$activitiesTable}.is_done IS NULL) AND {$activitiesTable}.start_date IS NOT NULL)";
             $query->orderByRaw("{$nextCbSql} ASC", [LeadActivity::ACTIVITY_TYPE_CALL]);
         } elseif ($tab === 'reached') {
             $lastCallSql = "(SELECT MAX({$activitiesTable}.start_date) FROM {$activitiesTable} WHERE {$activitiesTable}.lead_id = {$leadsTable}.id AND {$activitiesTable}.type = ? AND {$activitiesTable}.is_done = 1 AND ({$activitiesTable}.description LIKE ? OR {$activitiesTable}.description LIKE ?))";
             $query->orderByRaw("{$lastCallSql} DESC", [LeadActivity::ACTIVITY_TYPE_CALL, $successLike, $failedLike]);
         } else {
-            // Due/overdue callbacks first, then fewest attempts first, then newest leads
+            // Due/overdue callbacks first, then unassigned & my leads ahead of colleagues' leads, then fewest attempts first, then newest leads
             $hasDueCallbackSql = "(CASE WHEN EXISTS (SELECT 1 FROM {$activitiesTable} WHERE {$activitiesTable}.lead_id = {$leadsTable}.id AND {$activitiesTable}.type = ? AND ({$activitiesTable}.is_done = 0 OR {$activitiesTable}.is_done IS NULL) AND {$activitiesTable}.start_date <= ?) THEN 0 ELSE 1 END)";
-            $query->orderByRaw($hasDueCallbackSql.' ASC', [LeadActivity::ACTIVITY_TYPE_CALL, Carbon::today()->endOfDay()->toDateTimeString()])
-                ->orderByRaw("{$attemptsSubquery} ASC", [LeadActivity::ACTIVITY_TYPE_CALL, $successLike, $failedLike])
+            $query->orderByRaw($hasDueCallbackSql.' ASC', [LeadActivity::ACTIVITY_TYPE_CALL, Carbon::today()->endOfDay()->toDateTimeString()]);
+
+            if ($userId) {
+                $query->orderByRaw("(CASE WHEN {$leadsTable}.assigned_to IS NULL OR {$leadsTable}.assigned_to = ? THEN 0 ELSE 1 END) ASC", [$userId]);
+            } else {
+                $query->orderByRaw("(CASE WHEN {$leadsTable}.assigned_to IS NULL THEN 0 ELSE 1 END) ASC");
+            }
+
+            $query->orderByRaw("{$attemptsSubquery} ASC", [LeadActivity::ACTIVITY_TYPE_CALL, $successLike, $failedLike])
                 ->orderByDesc($leadsTable.'.id');
         }
 
         $paginator = $query
-            ->with(['contact', 'contact.tags', 'tags', 'campaign', 'stage', 'activities.user'])
+            ->with(['contact', 'contact.tags', 'tags', 'campaign', 'stage', 'assignee', 'activities.user'])
             ->paginate($perPage, ['*'], 'page', $page);
 
         return [
-            'data' => $paginator->getCollection()->map(fn (Lead $lead) => $this->formatLeadForQueue($lead))->values()->all(),
+            'data' => $paginator->getCollection()->map(fn (Lead $lead) => $this->formatLeadForQueue($lead, $userId))->values()->all(),
             'meta' => [
                 'current_page' => $paginator->currentPage(),
                 'last_page' => $paginator->lastPage(),
@@ -735,6 +951,85 @@ class CallDashboardService
     }
 
     /**
+     * Assign, unassign, or take over a lead for a sales rep (first-click-wins on 'assign').
+     */
+    public function assignLead(Lead $lead, int $userId, string $action = 'assign'): array
+    {
+        $relations = ['contact', 'contact.tags', 'tags', 'campaign', 'stage', 'assignee', 'activities.user'];
+
+        if ($action === 'takeover') {
+            $lead->assigned_to = $userId;
+            $lead->assigned_at = Carbon::now();
+            $lead->save();
+            $lead->load($relations);
+
+            return [
+                'status' => 'assigned',
+                'lead' => $this->formatLeadForQueue($lead, $userId),
+            ];
+        }
+
+        if ($action === 'unassign') {
+            if ($lead->assigned_to !== null && (int) $lead->assigned_to !== $userId) {
+                $lead->load($relations);
+
+                return [
+                    'status' => 'already_assigned',
+                    'assigned_to_name' => $this->resolveUserName($lead->assignee),
+                    'lead' => $this->formatLeadForQueue($lead, $userId),
+                ];
+            }
+
+            if ($lead->assigned_to !== null) {
+                $lead->assigned_to = null;
+                $lead->assigned_at = null;
+                $lead->save();
+            }
+
+            $lead->load($relations);
+
+            return [
+                'status' => 'unassigned',
+                'lead' => $this->formatLeadForQueue($lead, $userId),
+            ];
+        }
+
+        // Default 'assign': atomic first-click-wins
+        if ((int) $lead->assigned_to === $userId) {
+            $lead->load($relations);
+
+            return [
+                'status' => 'assigned',
+                'lead' => $this->formatLeadForQueue($lead, $userId),
+            ];
+        }
+
+        $updated = Lead::query()
+            ->whereKey($lead->id)
+            ->whereNull('assigned_to')
+            ->update([
+                'assigned_to' => $userId,
+                'assigned_at' => Carbon::now(),
+            ]);
+
+        $lead->refresh();
+        $lead->load($relations);
+
+        if ($updated === 0 && (int) $lead->assigned_to !== $userId) {
+            return [
+                'status' => 'already_assigned',
+                'assigned_to_name' => $this->resolveUserName($lead->assignee),
+                'lead' => $this->formatLeadForQueue($lead, $userId),
+            ];
+        }
+
+        return [
+            'status' => 'assigned',
+            'lead' => $this->formatLeadForQueue($lead, $userId),
+        ];
+    }
+
+    /**
      * Log a new call attempt for a lead (always creates a new LeadActivity row) and optionally schedule a callback.
      */
     public function logCall(
@@ -762,6 +1057,18 @@ class CallDashboardService
             'is_done' => true,
         ]);
 
+        // Auto-assign unassigned lead to the rep who logged the call
+        if ($lead->assigned_to === null) {
+            Lead::query()
+                ->whereKey($lead->id)
+                ->whereNull('assigned_to')
+                ->update([
+                    'assigned_to' => $userId,
+                    'assigned_at' => Carbon::now(),
+                ]);
+            $lead->refresh();
+        }
+
         // Complete open callbacks if explicitly requested or when customer was successfully reached
         if ($completeOpenCallbacks || $outcome === 'success') {
             LeadActivity::query()
@@ -782,19 +1089,19 @@ class CallDashboardService
             ]);
         }
 
-        $lead->load(['contact', 'contact.tags', 'tags', 'campaign', 'stage', 'activities.user']);
+        $lead->load(['contact', 'contact.tags', 'tags', 'campaign', 'stage', 'assignee', 'activities.user']);
 
         return [
             'activity' => $this->formatActivity($activity->load('user')),
             'callback' => $callback ? $this->formatActivity($callback->load('user')) : null,
-            'lead' => $this->formatLeadForQueue($lead),
+            'lead' => $this->formatLeadForQueue($lead, $userId),
         ];
     }
 
     /**
      * Return full details for the LeadCallDrawer slide-over.
      */
-    public function getLeadDrawerDetails(Lead $lead): array
+    public function getLeadDrawerDetails(Lead $lead, ?int $currentUserId = null): array
     {
         $lead->load([
             'contact',
@@ -802,11 +1109,12 @@ class CallDashboardService
             'tags',
             'campaign',
             'stage',
+            'assignee',
             'activities.user',
             'notes.user',
         ]);
 
-        $summary = $this->formatLeadForQueue($lead);
+        $summary = $this->formatLeadForQueue($lead, $currentUserId);
 
         $allActivities = $lead->activities
             ->sortByDesc(fn (LeadActivity $a) => ($a->start_date?->getTimestamp() ?? $a->created_at?->getTimestamp() ?? 0).'-'.str_pad((string) $a->id, 10, '0', STR_PAD_LEFT))
@@ -939,7 +1247,7 @@ class CallDashboardService
         ];
     }
 
-    public function formatLeadForQueue(Lead $lead): array
+    public function formatLeadForQueue(Lead $lead, ?int $currentUserId = null): array
     {
         $contact = $lead->contact;
         $activities = $lead->activities ?? collect();
@@ -985,6 +1293,8 @@ class CallDashboardService
             $offerUrl = $offerBaseUrl.'?'.$query;
         }
 
+        $assigneeName = $lead->assigned_to ? $this->resolveUserName($lead->assignee) : null;
+
         return [
             'id' => (int) $lead->id,
             'campaign' => $lead->campaign ? [
@@ -999,6 +1309,14 @@ class CallDashboardService
             'preferred_contact_method' => $lead->preferred_contact_method,
             'preferred_contact_time' => $lead->preferred_contact_time,
             'created_at' => $lead->created_at?->toIso8601String(),
+            'assigned_to' => $lead->assigned_to ? [
+                'id' => (int) $lead->assigned_to,
+                'name' => $assigneeName ?: 'User #'.$lead->assigned_to,
+                'initials' => $this->resolveUserInitials($assigneeName),
+                'is_me' => $currentUserId !== null && (int) $lead->assigned_to === (int) $currentUserId,
+                'assigned_at' => $lead->assigned_at?->toIso8601String(),
+            ] : null,
+            'called_today' => $lastCall && $lastCall->start_date ? $lastCall->start_date->isToday() : false,
             'contact' => $contact ? [
                 'id' => (int) $contact->id,
                 'firstname' => $contact->firstname,
@@ -1057,6 +1375,9 @@ class CallDashboardService
             'callbacks_total' => 0,
             'callbacks_due_today' => 0,
             'callbacks_overdue' => 0,
+            'to_do_today_total' => 0,
+            'to_do_today_called_today' => 0,
+            'assigned_to_me_total' => 0,
         ];
     }
 

@@ -45,6 +45,7 @@ class DashboardController extends Controller
             'callQueue' => route('teamtnt.sales-management.dashboard.call-queue'),
             'recentCalls' => route('teamtnt.sales-management.dashboard.recent-calls'),
             'logCall' => route('teamtnt.sales-management.dashboard.leads.call', ':leadId'),
+            'assignLead' => route('teamtnt.sales-management.dashboard.leads.assign', ':leadId'),
             'markLost' => route('teamtnt.sales-management.dashboard.leads.lost', ':leadId'),
             'leadDetails' => route('teamtnt.sales-management.dashboard.leads.show', ':leadId'),
             'storeNote' => route('teamtnt.sales-management.dashboard.leads.notes.store', ':leadId'),
@@ -118,6 +119,9 @@ class DashboardController extends Controller
             'tab' => $request->get('tab', 'open'),
             'campaign_id' => $request->get('campaign_id'),
             'attempts' => $request->get('attempts', 'all'),
+            'assignee' => $request->get('assignee', 'all'),
+            'include_called_today' => $request->boolean('include_called_today'),
+            'all_team' => $request->boolean('all_team'),
             'search' => $request->get('search', ''),
             'only_my_campaigns' => $request->boolean('only_my_campaigns'),
             'page' => $request->integer('page', 1),
@@ -167,6 +171,23 @@ class DashboardController extends Controller
         return response()->json($result);
     }
 
+    public function assignLead(Request $request, Lead $lead): JsonResponse
+    {
+        $validated = $request->validate([
+            'action' => 'nullable|in:assign,unassign,takeover',
+        ]);
+
+        $result = $this->callDashboardService->assignLead(
+            lead: $lead,
+            userId: (int) auth()->id(),
+            action: $validated['action'] ?? 'assign',
+        );
+
+        $statusCode = ($result['status'] ?? null) === 'already_assigned' ? 409 : 200;
+
+        return response()->json($result, $statusCode);
+    }
+
     public function markLeadLost(Request $request, Lead $lead): JsonResponse
     {
         $validated = $request->validate([
@@ -185,7 +206,7 @@ class DashboardController extends Controller
     public function leadDetails(Lead $lead): JsonResponse
     {
         return response()->json(
-            $this->callDashboardService->getLeadDrawerDetails($lead)
+            $this->callDashboardService->getLeadDrawerDetails($lead, auth()->id())
         );
     }
 
@@ -232,11 +253,11 @@ class DashboardController extends Controller
 
         $activity->delete();
 
-        $lead->load(['contact', 'contact.tags', 'tags', 'campaign', 'stage', 'activities.user']);
+        $lead->load(['contact', 'contact.tags', 'tags', 'campaign', 'stage', 'assignee', 'activities.user']);
 
         return response()->json([
             'deleted' => true,
-            'lead' => $this->callDashboardService->formatLeadForQueue($lead),
+            'lead' => $this->callDashboardService->formatLeadForQueue($lead, auth()->id()),
         ]);
     }
 

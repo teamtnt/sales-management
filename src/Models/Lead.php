@@ -20,6 +20,12 @@ class Lead extends Model
         'contact_id',
         'preferred_contact_method',
         'preferred_contact_time',
+        'assigned_to',
+        'assigned_at',
+    ];
+
+    protected $casts = [
+        'assigned_at' => 'datetime',
     ];
 
     const CONTACT_METHOD_EMAIL = 'email';
@@ -41,6 +47,11 @@ class Lead extends Model
     public function contact()
     {
         return $this->belongsTo(Contact::class);
+    }
+
+    public function assignee()
+    {
+        return $this->belongsTo(config('sales-management.userModel'), 'assigned_to', 'id');
     }
 
     public function campaign()

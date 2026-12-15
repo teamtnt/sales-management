@@ -28,6 +28,7 @@ Route::group(['middleware' => ['can:'.config('sales-management.permission_prefix
 
     Route::group(['middleware' => ['can:'.config('sales-management.permission_prefix').'.view-activities']], function () {
         Route::post('/dashboard/leads/{lead:id}/call', [DashboardController::class, 'logCall'])->name('dashboard.leads.call');
+        Route::post('/dashboard/leads/{lead:id}/assign', [DashboardController::class, 'assignLead'])->name('dashboard.leads.assign');
         Route::post('/dashboard/leads/{lead:id}/lost', [DashboardController::class, 'markLeadLost'])->name('dashboard.leads.lost');
         Route::post('/dashboard/leads/{lead:id}/notes', [DashboardController::class, 'storeLeadNote'])->name('dashboard.leads.notes.store');
         Route::delete('/dashboard/leads/{lead:id}/notes/{note:id}', [DashboardController::class, 'destroyLeadNote'])->name('dashboard.leads.notes.destroy');
