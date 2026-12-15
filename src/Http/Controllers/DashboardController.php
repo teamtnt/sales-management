@@ -120,8 +120,6 @@ class DashboardController extends Controller
             'campaign_id' => $request->get('campaign_id'),
             'attempts' => $request->get('attempts', 'all'),
             'assignee' => $request->get('assignee', 'all'),
-            'today_status' => $request->get('today_status'),
-            'include_called_today' => $request->boolean('include_called_today'),
             'search' => $request->get('search', ''),
             'only_my_campaigns' => $request->boolean('only_my_campaigns'),
             'page' => $request->integer('page', 1),

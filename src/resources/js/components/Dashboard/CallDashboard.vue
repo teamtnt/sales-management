@@ -62,7 +62,6 @@ const activeTab = ref((props.initialSummary?.to_do_today_total ?? 0) > 0 ? 'toda
 const selectedCampaignId = ref('');
 const attemptsFilter = ref('all');
 const assigneeFilter = ref('all');
-const todayStatus = ref('pending'); // 'pending' | 'called_today'
 const recentOutcomeFilter = ref('all');
 const recentDays = ref((props.initialSummary?.calls_today_total ?? 0) > 0 ? '1' : ''); // '1' | '7' | '30' | ''
 const onlyMineRecent = ref(false);
@@ -181,8 +180,6 @@ let statsRequestSeq = 0;
 
 const isQueueTab = computed(() => ['today', 'open', 'callbacks', 'reached'].includes(activeTab.value));
 const currentMeta = computed(() => (isQueueTab.value ? queueMeta.value : recentMeta.value));
-const todayPendingCount = computed(() => summary.value.to_do_today_total ?? 0);
-const todayCalledCount = computed(() => summary.value.to_do_today_called_today ?? 0);
 
 const selectedCampaignName = computed(() => {
     if (!selectedCampaignId.value) return null;
@@ -278,7 +275,6 @@ const fetchQueue = async (page = 1, { silent = false } = {}) => {
                 campaign_id: selectedCampaignId.value || undefined,
                 attempts: attemptsFilter.value,
                 assignee: activeTab.value !== 'today' ? assigneeFilter.value : undefined,
-                today_status: activeTab.value === 'today' ? todayStatus.value : undefined,
                 search: searchQuery.value.trim() || undefined,
                 only_my_campaigns: onlyMyCampaigns.value ? 1 : 0,
                 page,
@@ -421,12 +417,6 @@ const hasDueOrOverdueCallback = (lead) => {
     return !!(lead?.next_callback && (lead.next_callback.is_overdue || lead.next_callback.is_today));
 };
 
-const setTodayStatus = async (status) => {
-    if (todayStatus.value === status) return;
-    todayStatus.value = status;
-    await fetchQueue(1);
-};
-
 const setRecentDays = async (days) => {
     if (recentDays.value === days) return;
     recentDays.value = days;
@@ -453,11 +443,6 @@ const resetRecentFilters = async () => {
     onlyMineRecent.value = false;
     recentOutcomeFilter.value = 'all';
     await fetchRecentCalls(1);
-};
-
-const showCalledTodayEmptyAction = () => {
-    todayStatus.value = 'called_today';
-    fetchQueue(1);
 };
 
 const handleAssignLead = async (leadId, action = 'assign') => {
@@ -538,7 +523,7 @@ const quickLogCall = async (leadId, outcome) => {
             const idx = queueRows.value.findIndex((row) => row.id === leadId);
             if (idx !== -1) {
                 if (activeTab.value === 'today') {
-                    if (data.lead.is_reached || (todayStatus.value === 'pending' && outcome === 'failed' && !hasDueOrOverdueCallback(data.lead))) {
+                    if (data.lead.is_reached || (outcome === 'failed' && !hasDueOrOverdueCallback(data.lead))) {
                         queueRows.value.splice(idx, 1);
                         removedFromToday = outcome === 'failed' && !data.lead.is_reached;
                     } else {
@@ -1096,30 +1081,7 @@ onBeforeUnmount(() => {
                         </select>
                     </div>
 
-                    <template v-if="activeTab === 'today'">
-                        <div class="cd-segmented" role="group" :aria-label="t('To Do Today')">
-                            <button
-                                type="button"
-                                class="cd-segmented-btn"
-                                :class="{ 'cd-segmented-btn--active': todayStatus === 'pending' }"
-                                @click="setTodayStatus('pending')"
-                            >
-                                {{ t('Pending') }}
-                                <span class="cd-num opacity-75">({{ todayPendingCount }})</span>
-                            </button>
-                            <button
-                                type="button"
-                                class="cd-segmented-btn"
-                                :class="{ 'cd-segmented-btn--active': todayStatus === 'called_today' }"
-                                @click="setTodayStatus('called_today')"
-                            >
-                                {{ t('Called today') }}
-                                <span class="cd-num opacity-75">({{ todayCalledCount }})</span>
-                            </button>
-                        </div>
-                    </template>
-
-                    <div v-else class="cd-toolbar-select">
+                    <div v-if="activeTab !== 'today'" class="cd-toolbar-select">
                         <select class="form-select form-select-sm" v-model="assigneeFilter" @change="onFilterChange">
                             <option value="all">{{ t('All Assignees') }}</option>
                             <option value="unassigned">{{ t('Unassigned') }}</option>
@@ -1249,48 +1211,18 @@ onBeforeUnmount(() => {
                 <template v-else-if="isQueueTab">
                     <div v-if="!queueRows.length" class="text-center py-5 px-3 text-muted">
                         <template v-if="activeTab === 'today'">
-                            <template v-if="todayStatus === 'called_today'">
-                                <i class="fas fa-history fa-2x mb-2 opacity-50"></i>
-                                <p class="mb-2 fw-semibold text-body">{{ t('No follow-up leads called today yet.') }}</p>
-                                <button
-                                    type="button"
-                                    class="btn btn-sm cd-btn-details"
-                                    @click="setTodayStatus('pending')"
-                                >
-                                    <i class="fas fa-arrow-left"></i>
-                                    <span>{{ t('Back to Pending') }}</span>
-                                </button>
-                            </template>
-                            <template v-else>
-                                <i class="fas fa-check-circle fa-2x mb-2 text-success opacity-75"></i>
-                                <p class="mb-1 fw-semibold text-body">{{ t('All caught up for today!') }}</p>
-                                <small class="d-block mb-3">
-                                    <template v-if="todayCalledCount > 0">
-                                        {{ todayCalledCount }} {{ t('follow-up leads were already called today.') }}
-                                    </template>
-                                    <template v-else>
-                                        {{ t('No pending follow-ups or assigned calls for today. Pick new leads from To Call.') }}
-                                    </template>
-                                </small>
-                                <div class="d-inline-flex flex-wrap justify-content-center gap-2">
-                                    <button
-                                        type="button"
-                                        class="btn btn-sm btn-primary"
-                                        @click="switchTab('open')"
-                                    >
-                                        <i class="fas fa-phone-alt me-1"></i>{{ t('Browse To Call') }}
-                                    </button>
-                                    <button
-                                        v-if="todayCalledCount > 0"
-                                        type="button"
-                                        class="btn btn-sm cd-btn-details"
-                                        @click="showCalledTodayEmptyAction"
-                                    >
-                                        <i class="fas fa-history"></i>
-                                        <span>{{ t('Called today') }} ({{ todayCalledCount }})</span>
-                                    </button>
-                                </div>
-                            </template>
+                            <i class="fas fa-check-circle fa-2x mb-2 text-success opacity-75"></i>
+                            <p class="mb-1 fw-semibold text-body">{{ t('All caught up for today!') }}</p>
+                            <small class="d-block mb-3">
+                                {{ t('No pending follow-ups or assigned calls for today. Pick new leads from To Call.') }}
+                            </small>
+                            <button
+                                type="button"
+                                class="btn btn-sm btn-primary"
+                                @click="switchTab('open')"
+                            >
+                                <i class="fas fa-phone-alt me-1"></i>{{ t('Browse To Call') }}
+                            </button>
                         </template>
                         <template v-else>
                             <i class="fas fa-check-circle fa-2x mb-2 text-success opacity-75"></i>
@@ -1328,7 +1260,6 @@ onBeforeUnmount(() => {
                                     :class="{
                                         'cd-row-reached': lead.is_reached && activeTab !== 'reached',
                                         'cd-row-assigned-other': lead.assigned_to && !lead.assigned_to.is_me && activeTab === 'open',
-                                        'cd-row-called-today': activeTab === 'today' && lead.called_today && !hasDueOrOverdueCallback(lead),
                                     }"
                                 >
                                     <td>
@@ -1415,12 +1346,6 @@ onBeforeUnmount(() => {
                                             </span>
                                             <span v-if="lead.is_reached" class="badge badge-soft-success">
                                                 <i class="fas fa-check me-1"></i>{{ t('Reached') }}
-                                            </span>
-                                            <span
-                                                v-if="activeTab === 'today' && lead.called_today"
-                                                class="badge badge-soft-secondary"
-                                            >
-                                                {{ t('Called today') }}
                                             </span>
                                         </div>
 
@@ -2231,10 +2156,6 @@ onBeforeUnmount(() => {
 
 .cd-row-assigned-other > td:first-child {
     box-shadow: inset 3px 0 0 #cbd5e1;
-}
-
-.cd-row-called-today > td {
-    opacity: 0.78;
 }
 
 /* Assigned Column Controls */

@@ -522,14 +522,9 @@ it('builds the To Do Today personal queue with done-for-today cooldown and assig
     $this->getJson(route('teamtnt.sales-management.dashboard.stats', ['campaign_id' => $this->campaign->id]))
         ->assertOk()
         ->assertJsonPath('summary.to_do_today_total', 2)
-        ->assertJsonPath('summary.to_do_today_called_today', 0)
         ->assertJsonPath('summary.assigned_to_me_total', 1);
 
     $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'campaign_id' => $this->campaign->id]))
-        ->assertOk()
-        ->assertJsonCount(2, 'data');
-
-    $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'all_team' => 1, 'campaign_id' => $this->campaign->id]))
         ->assertOk()
         ->assertJsonCount(2, 'data');
 
@@ -539,24 +534,12 @@ it('builds the To Do Today personal queue with done-for-today cooldown and assig
 
     $this->getJson(route('teamtnt.sales-management.dashboard.stats', ['campaign_id' => $this->campaign->id]))
         ->assertOk()
-        ->assertJsonPath('summary.to_do_today_total', 1)
-        ->assertJsonPath('summary.to_do_today_called_today', 1);
+        ->assertJsonPath('summary.to_do_today_total', 1);
 
     $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'campaign_id' => $this->campaign->id]))
         ->assertOk()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $this->leadOne->id);
-
-    // today_status=called_today returns only leads called today (leadTwo at the top)
-    $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'today_status' => 'called_today', 'campaign_id' => $this->campaign->id]))
-        ->assertOk()
-        ->assertJsonCount(1, 'data')
-        ->assertJsonPath('data.0.id', $this->leadTwo->id);
-
-    // Backward-compatible include_called_today=1 reveals both leads
-    $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'include_called_today' => 1, 'campaign_id' => $this->campaign->id]))
-        ->assertOk()
-        ->assertJsonCount(2, 'data');
 
     // Colleague logs a call today on leadThree
     LeadActivity::create([
