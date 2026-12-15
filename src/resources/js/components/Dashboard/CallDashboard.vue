@@ -263,9 +263,11 @@ const fetchStats = async () => {
     }
 };
 
-const fetchQueue = async (page = 1) => {
+const fetchQueue = async (page = 1, { silent = false } = {}) => {
     const reqId = ++listRequestSeq;
-    loadingList.value = true;
+    if (!silent) {
+        loadingList.value = true;
+    }
     confirmTakeoverLeadId.value = null;
     try {
         const { data } = await axios.get(props.routes.callQueue, {
@@ -283,6 +285,9 @@ const fetchQueue = async (page = 1) => {
             },
         });
         if (reqId !== listRequestSeq) return;
+        if (data?.meta?.last_page > 0 && page > data.meta.last_page) {
+            return await fetchQueue(data.meta.last_page, { silent });
+        }
         queueRows.value = data.data;
         queueMeta.value = data.meta;
     } catch (error) {
@@ -296,9 +301,11 @@ const fetchQueue = async (page = 1) => {
     }
 };
 
-const fetchRecentCalls = async (page = 1) => {
+const fetchRecentCalls = async (page = 1, { silent = false } = {}) => {
     const reqId = ++listRequestSeq;
-    loadingList.value = true;
+    if (!silent) {
+        loadingList.value = true;
+    }
     try {
         const { data } = await axios.get(props.routes.recentCalls, {
             params: {
@@ -326,17 +333,17 @@ const fetchRecentCalls = async (page = 1) => {
     }
 };
 
-const fetchCurrentList = async (page = 1) => {
+const fetchCurrentList = async (page = 1, options = {}) => {
     if (isQueueTab.value) {
-        await fetchQueue(page);
+        await fetchQueue(page, options);
     } else {
-        await fetchRecentCalls(page);
+        await fetchRecentCalls(page, options);
     }
 };
 
-const refreshAll = async (page = null) => {
+const refreshAll = async (page = null, options = {}) => {
     const targetPage = page ?? currentMeta.value.current_page ?? 1;
-    await Promise.all([fetchStats(), fetchCurrentList(targetPage)]);
+    await Promise.all([fetchStats(), fetchCurrentList(targetPage, options)]);
 };
 
 const switchTab = async (tab) => {
@@ -419,7 +426,7 @@ const handleAssignLead = async (leadId, action = 'assign') => {
             }
         }
 
-        await refreshAll(currentMeta.value.current_page);
+        await refreshAll(currentMeta.value.current_page, { silent: true });
 
         const messageMap = {
             assign: t('Assigned to you!'),
@@ -497,7 +504,7 @@ const quickLogCall = async (leadId, outcome) => {
             }
         }
 
-        await refreshAll(currentMeta.value.current_page);
+        await refreshAll(currentMeta.value.current_page, { silent: true });
 
         window.notyf?.open({
             type: 'success',
@@ -533,14 +540,14 @@ const openLeadDrawer = (leadId) => {
 };
 
 const handleDrawerUpdate = async () => {
-    await refreshAll(currentMeta.value.current_page);
+    await refreshAll(currentMeta.value.current_page, { silent: true });
 };
 
 const handleLeadLost = async (lostLeadId) => {
     if (isQueueTab.value && lostLeadId) {
         queueRows.value = queueRows.value.filter((row) => row.id !== lostLeadId);
     }
-    await refreshAll(currentMeta.value.current_page);
+    await refreshAll(currentMeta.value.current_page, { silent: true });
 };
 
 const goToPage = async (page) => {
@@ -1114,23 +1121,43 @@ onBeforeUnmount(() => {
                 <div v-if="loadingList" class="table-responsive">
                     <table class="table align-middle mb-0 cd-table">
                         <thead>
-                            <tr>
+                            <tr v-if="isQueueTab">
                                 <th>{{ t('Contact') }}</th>
                                 <th>{{ t('Phone') }}</th>
                                 <th>{{ t('Campaign') }}</th>
                                 <th>{{ t('Attempts & Status') }}</th>
-                                <th v-if="isQueueTab">{{ t('Assigned') }}</th>
+                                <th>{{ t('Assigned') }}</th>
+                                <th class="text-end">{{ t('Actions') }}</th>
+                            </tr>
+                            <tr v-else>
+                                <th>{{ t('Time') }}</th>
+                                <th>{{ t('Contact') }}</th>
+                                <th>{{ t('Campaign') }}</th>
+                                <th>{{ t('Outcome') }}</th>
+                                <th>{{ t('Note') }}</th>
+                                <th>{{ t('Called by') }}</th>
                                 <th class="text-end">{{ t('Actions') }}</th>
                             </tr>
                         </thead>
                         <tbody>
                             <tr v-for="n in 6" :key="n">
-                                <td><span class="cd-skeleton" style="width: 72%;"></span></td>
-                                <td><span class="cd-skeleton" style="width: 65%;"></span></td>
-                                <td><span class="cd-skeleton" style="width: 80%;"></span></td>
-                                <td><span class="cd-skeleton" style="width: 60%;"></span></td>
-                                <td v-if="isQueueTab"><span class="cd-skeleton" style="width: 72%;"></span></td>
-                                <td class="text-end"><span class="cd-skeleton ms-auto" style="width: 170px;"></span></td>
+                                <template v-if="isQueueTab">
+                                    <td><span class="cd-skeleton" style="width: 72%;"></span></td>
+                                    <td><span class="cd-skeleton" style="width: 65%;"></span></td>
+                                    <td><span class="cd-skeleton" style="width: 80%;"></span></td>
+                                    <td><span class="cd-skeleton" style="width: 60%;"></span></td>
+                                    <td><span class="cd-skeleton" style="width: 72%;"></span></td>
+                                    <td class="text-end"><span class="cd-skeleton ms-auto" style="width: 170px;"></span></td>
+                                </template>
+                                <template v-else>
+                                    <td><span class="cd-skeleton" style="width: 78%;"></span></td>
+                                    <td><span class="cd-skeleton" style="width: 72%;"></span></td>
+                                    <td><span class="cd-skeleton" style="width: 76%;"></span></td>
+                                    <td><span class="cd-skeleton" style="width: 64%;"></span></td>
+                                    <td><span class="cd-skeleton" style="width: 70%;"></span></td>
+                                    <td><span class="cd-skeleton" style="width: 68%;"></span></td>
+                                    <td class="text-end"><span class="cd-skeleton ms-auto" style="width: 74px;"></span></td>
+                                </template>
                             </tr>
                         </tbody>
                     </table>
@@ -1598,100 +1625,7 @@ onBeforeUnmount(() => {
                                         <td class="small text-truncate" :title="call.user_name || ''">
                                             {{ call.user_name || '—' }}
                                         </td>
-                                        <td>
-                                        <div class="cd-assigned-cell">
-                                            <template v-if="!lead.assigned_to">
-                                                <button
-                                                    v-if="canManageActivities"
-                                                    type="button"
-                                                    class="cd-assign-btn"
-                                                    :disabled="!!busyAssignLeadIds[lead.id]"
-                                                    @click="handleAssignLead(lead.id, 'assign')"
-                                                    :title="t('Assign this call to yourself')"
-                                                >
-                                                    <span
-                                                        v-if="busyAssignLeadIds[lead.id] === 'assign'"
-                                                        class="spinner-border spinner-border-sm"
-                                                    ></span>
-                                                    <i v-else class="fas fa-user-plus"></i>
-                                                    <span>{{ t('Assign to me') }}</span>
-                                                </button>
-                                                <span v-else class="small text-muted">—</span>
-                                            </template>
-
-                                            <template v-else-if="lead.assigned_to.is_me">
-                                                <div class="cd-assignee-pill cd-assignee-pill--me" :title="lead.assigned_to.name">
-                                                    <span class="cd-assignee-avatar cd-assignee-avatar--me" aria-hidden="true">
-                                                        {{ lead.assigned_to.initials }}
-                                                    </span>
-                                                    <span class="cd-assignee-name">{{ t('You') }}</span>
-                                                    <button
-                                                        v-if="canManageActivities"
-                                                        type="button"
-                                                        class="cd-unassign-btn"
-                                                        :disabled="!!busyAssignLeadIds[lead.id]"
-                                                        @click="handleAssignLead(lead.id, 'unassign')"
-                                                        :title="t('Unassign')"
-                                                        :aria-label="t('Unassign')"
-                                                    >
-                                                        <span
-                                                            v-if="busyAssignLeadIds[lead.id] === 'unassign'"
-                                                            class="spinner-border spinner-border-sm"
-                                                        ></span>
-                                                        <i v-else class="fas fa-times"></i>
-                                                    </button>
-                                                </div>
-                                            </template>
-
-                                            <template v-else>
-                                                <div class="cd-assignee-stack">
-                                                    <div class="cd-assignee-pill cd-assignee-pill--other" :title="lead.assigned_to.name">
-                                                        <span class="cd-assignee-avatar cd-assignee-avatar--other" aria-hidden="true">
-                                                            {{ lead.assigned_to.initials }}
-                                                        </span>
-                                                        <span class="cd-assignee-name">{{ lead.assigned_to.name }}</span>
-                                                    </div>
-
-                                                    <template v-if="canManageActivities">
-                                                        <div
-                                                            v-if="confirmTakeoverLeadId === lead.id"
-                                                            class="cd-takeover-confirm"
-                                                        >
-                                                            <span class="small text-muted">{{ t('Take over?') }}</span>
-                                                            <button
-                                                                type="button"
-                                                                class="cd-takeover-yes"
-                                                                :disabled="!!busyAssignLeadIds[lead.id]"
-                                                                @click="handleAssignLead(lead.id, 'takeover')"
-                                                            >
-                                                                {{ t('Yes') }}
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                class="cd-takeover-cancel"
-                                                                @click="confirmTakeoverLeadId = null"
-                                                            >
-                                                                {{ t('Cancel') }}
-                                                            </button>
-                                                        </div>
-                                                        <button
-                                                            v-else
-                                                            type="button"
-                                                            class="cd-takeover-trigger"
-                                                            :disabled="!!busyAssignLeadIds[lead.id]"
-                                                            @click="confirmTakeoverLeadId = lead.id"
-                                                            :title="`${t('Assigned to')} ${lead.assigned_to.name} — ${t('Take over')}`"
-                                                        >
-                                                            <i class="fas fa-exchange-alt"></i>
-                                                            <span>{{ t('Take over') }}</span>
-                                                        </button>
-                                                    </template>
-                                                </div>
-                                            </template>
-                                        </div>
-                                    </td>
-
-                                    <td class="text-end">
+                                        <td class="text-end">
                                             <button
                                                 type="button"
                                                 class="btn btn-sm cd-btn-details"
