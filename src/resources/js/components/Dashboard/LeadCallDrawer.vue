@@ -29,7 +29,7 @@ const props = defineProps({
     },
 });
 
-const emit = defineEmits(['update:modelValue', 'call-logged', 'activity-deleted', 'lead-lost']);
+const emit = defineEmits(['update:modelValue', 'call-logged', 'activity-deleted', 'assignment-changed', 'lead-lost']);
 
 const drawerRef = ref(null);
 let bsOffcanvas = null;
@@ -38,6 +38,8 @@ const loading = ref(false);
 const submittingCall = ref(false);
 const submittingNote = ref(false);
 const submittingLost = ref(false);
+const submittingAssign = ref(false);
+const confirmTakeover = ref(false);
 const details = ref(null);
 
 const outcome = ref('failed');
@@ -142,6 +144,7 @@ const resetForms = () => {
     newNoteText.value = '';
     showLostConfirm.value = false;
     lostReason.value = '';
+    confirmTakeover.value = false;
 };
 
 const fetchDetails = async () => {
@@ -162,6 +165,60 @@ const fetchDetails = async () => {
         });
     } finally {
         loading.value = false;
+    }
+};
+
+const handleAssign = async (action = 'assign') => {
+    if (!props.leadId || submittingAssign.value) return;
+    submittingAssign.value = true;
+    confirmTakeover.value = false;
+
+    try {
+        const url = props.routes.assignLead.replace(':leadId', props.leadId);
+        const { data } = await axios.post(url, { action });
+        if (data.lead && details.value) {
+            details.value.lead = data.lead;
+        }
+        emit('assignment-changed', data.lead);
+
+        const messageMap = {
+            assign: t('Assigned to you!'),
+            takeover: t('Lead taken over!'),
+            unassign: t('Assignment removed.'),
+        };
+        window.notyf?.open({
+            type: 'success',
+            message: messageMap[action] || t('Assigned to you!'),
+            duration: 2200,
+            position: { x: 'right', y: 'bottom' },
+            dismissible: true,
+        });
+    } catch (error) {
+        if (error?.response?.status === 409 && error.response.data?.lead) {
+            if (details.value) {
+                details.value.lead = error.response.data.lead;
+            }
+            emit('assignment-changed', error.response.data.lead);
+            const ownerName = error.response.data.assigned_to_name || t('A colleague');
+            window.notyf?.open({
+                type: 'warning',
+                message: `${ownerName} ${t('already took this lead.')}`,
+                duration: 2800,
+                position: { x: 'right', y: 'bottom' },
+                dismissible: true,
+            });
+        } else {
+            console.error('Error updating lead assignment:', error);
+            window.notyf?.open({
+                type: 'danger',
+                message: t('Could not update assignment.'),
+                duration: 2500,
+                position: { x: 'right', y: 'bottom' },
+                dismissible: true,
+            });
+        }
+    } finally {
+        submittingAssign.value = false;
     }
 };
 
@@ -476,6 +533,94 @@ watch(
                     </div>
                     <div v-else class="text-danger small mb-3">
                         <i class="fas fa-phone-slash me-1"></i>{{ t('No phone number stored') }}
+                    </div>
+
+                    <!-- Lead Assignment Bar -->
+                    <div class="cd-drawer-assign-bar mb-3">
+                        <div class="d-flex align-items-center gap-2 min-w-0">
+                            <template v-if="lead.assigned_to">
+                                <span
+                                    class="cd-drawer-assign-avatar"
+                                    :class="lead.assigned_to.is_me ? 'is-me' : 'is-other'"
+                                    aria-hidden="true"
+                                >
+                                    {{ lead.assigned_to.initials }}
+                                </span>
+                                <span class="small text-truncate">
+                                    <template v-if="lead.assigned_to.is_me">
+                                        <strong class="text-primary">{{ t('Assigned to you') }}</strong>
+                                    </template>
+                                    <template v-else>
+                                        <span class="text-muted">{{ t('Assigned to') }}</span>
+                                        <strong class="ms-1 text-body">{{ lead.assigned_to.name }}</strong>
+                                    </template>
+                                </span>
+                            </template>
+                            <template v-else>
+                                <span class="cd-drawer-assign-avatar is-empty" aria-hidden="true">
+                                    <i class="fas fa-user"></i>
+                                </span>
+                                <span class="small text-muted">{{ t('Unassigned') }}</span>
+                            </template>
+                        </div>
+
+                        <div v-if="canManageActivities" class="d-flex align-items-center gap-1 flex-shrink-0">
+                            <button
+                                v-if="!lead.assigned_to"
+                                type="button"
+                                class="cd-btn-subtle cd-btn-subtle--primary"
+                                :disabled="submittingAssign"
+                                @click="handleAssign('assign')"
+                            >
+                                <span v-if="submittingAssign" class="spinner-border spinner-border-sm"></span>
+                                <i v-else class="fas fa-user-plus"></i>
+                                <span>{{ t('Assign to me') }}</span>
+                            </button>
+
+                            <button
+                                v-else-if="lead.assigned_to.is_me"
+                                type="button"
+                                class="cd-btn-subtle"
+                                :disabled="submittingAssign"
+                                @click="handleAssign('unassign')"
+                            >
+                                <span v-if="submittingAssign" class="spinner-border spinner-border-sm"></span>
+                                <i v-else class="fas fa-times"></i>
+                                <span>{{ t('Unassign') }}</span>
+                            </button>
+
+                            <template v-else>
+                                <div v-if="confirmTakeover" class="d-inline-flex align-items-center gap-1">
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm btn-primary py-0 px-2"
+                                        style="font-size: 0.74rem; line-height: 1.5;"
+                                        :disabled="submittingAssign"
+                                        @click="handleAssign('takeover')"
+                                    >
+                                        {{ t('Yes') }}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="cd-btn-subtle py-0 px-2"
+                                        style="font-size: 0.74rem; line-height: 1.5;"
+                                        @click="confirmTakeover = false"
+                                    >
+                                        {{ t('Cancel') }}
+                                    </button>
+                                </div>
+                                <button
+                                    v-else
+                                    type="button"
+                                    class="cd-btn-subtle"
+                                    :disabled="submittingAssign"
+                                    @click="confirmTakeover = true"
+                                >
+                                    <i class="fas fa-exchange-alt"></i>
+                                    <span>{{ t('Take over') }}</span>
+                                </button>
+                            </template>
+                        </div>
                     </div>
 
                     <div class="d-flex flex-column gap-2">
@@ -1262,5 +1407,44 @@ watch(
 .cd-lost-trigger-btn:hover {
     background: #fef2f2;
     border-color: #d9534f;
+}
+
+/* Lead Assignment Bar */
+.cd-drawer-assign-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.5rem 0.7rem;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #e6ecf2;
+}
+
+.cd-drawer-assign-avatar {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.68rem;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.cd-drawer-assign-avatar.is-me {
+    background: #3f80ea;
+    color: #ffffff;
+}
+
+.cd-drawer-assign-avatar.is-other {
+    background: #cbd5e1;
+    color: #334155;
+}
+
+.cd-drawer-assign-avatar.is-empty {
+    background: #e2e8f0;
+    color: #64748b;
 }
 </style>

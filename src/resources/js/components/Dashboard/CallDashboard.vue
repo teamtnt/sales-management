@@ -58,9 +58,12 @@ const campaignChipStyle = (campaignId) => getCampaignChipStyle(campaignId, campa
 const chartDays = ref(14);
 const onlyMineChart = ref(false);
 
-const activeTab = ref('open'); // 'open' | 'callbacks' | 'reached' | 'recent'
+const activeTab = ref((props.initialSummary?.to_do_today_total ?? 0) > 0 ? 'today' : 'open'); // 'today' | 'open' | 'callbacks' | 'reached' | 'recent'
 const selectedCampaignId = ref('');
 const attemptsFilter = ref('all');
+const assigneeFilter = ref('all');
+const includeCalledToday = ref(false);
+const allTeamToday = ref(false);
 const recentOutcomeFilter = ref('all');
 const onlyMineRecent = ref(false);
 const onlyMyCampaigns = ref(false);
@@ -74,6 +77,8 @@ const expandedRecentLeadIds = ref({});
 const loadingList = ref(false);
 const loadingStats = ref(false);
 const busyLeadIds = ref({});
+const busyAssignLeadIds = ref({});
+const confirmTakeoverLeadId = ref(null);
 
 const drawerOpen = ref(false);
 const drawerLeadId = ref(null);
@@ -126,6 +131,7 @@ const tourSteps = computed(() => [
         title: t('tour.tabs.title'),
         description: t('tour.tabs.desc'),
         bullets: [
+            t('tour.tabs.b0'),
             t('tour.tabs.b1'),
             t('tour.tabs.b2'),
             t('tour.tabs.b3'),
@@ -145,6 +151,7 @@ const tourSteps = computed(() => [
         bullets: [
             t('tour.actions.b1'),
             t('tour.actions.b2'),
+            t('tour.actions.b3'),
         ],
     },
     {
@@ -156,7 +163,7 @@ const tourSteps = computed(() => [
 ]);
 
 const startTour = async () => {
-    if (activeTab.value !== 'open') {
+    if (!['today', 'open'].includes(activeTab.value) || (activeTab.value === 'today' && !queueRows.value.length)) {
         activeTab.value = 'open';
         await fetchQueue(1);
     }
@@ -172,7 +179,7 @@ let searchTimeout = null;
 let listRequestSeq = 0;
 let statsRequestSeq = 0;
 
-const isQueueTab = computed(() => ['open', 'callbacks', 'reached'].includes(activeTab.value));
+const isQueueTab = computed(() => ['today', 'open', 'callbacks', 'reached'].includes(activeTab.value));
 const currentMeta = computed(() => (isQueueTab.value ? queueMeta.value : recentMeta.value));
 
 const selectedCampaignName = computed(() => {
@@ -259,12 +266,16 @@ const fetchStats = async () => {
 const fetchQueue = async (page = 1) => {
     const reqId = ++listRequestSeq;
     loadingList.value = true;
+    confirmTakeoverLeadId.value = null;
     try {
         const { data } = await axios.get(props.routes.callQueue, {
             params: {
                 tab: activeTab.value,
                 campaign_id: selectedCampaignId.value || undefined,
                 attempts: attemptsFilter.value,
+                assignee: activeTab.value !== 'today' ? assigneeFilter.value : undefined,
+                include_called_today: activeTab.value === 'today' && includeCalledToday.value ? 1 : 0,
+                all_team: activeTab.value === 'today' && allTeamToday.value ? 1 : 0,
                 search: searchQuery.value.trim() || undefined,
                 only_my_campaigns: onlyMyCampaigns.value ? 1 : 0,
                 page,
@@ -383,6 +394,77 @@ const toggleRecentStack = (leadId) => {
     };
 };
 
+const hasDueOrOverdueCallback = (lead) => {
+    return !!(lead?.next_callback && (lead.next_callback.is_overdue || lead.next_callback.is_today));
+};
+
+const showCalledTodayEmptyAction = () => {
+    includeCalledToday.value = true;
+    fetchQueue(1);
+};
+
+const handleAssignLead = async (leadId, action = 'assign') => {
+    if (busyAssignLeadIds.value[leadId]) return;
+    busyAssignLeadIds.value = { ...busyAssignLeadIds.value, [leadId]: action };
+    confirmTakeoverLeadId.value = null;
+
+    try {
+        const url = props.routes.assignLead.replace(':leadId', leadId);
+        const { data } = await axios.post(url, { action });
+
+        if (isQueueTab.value && data.lead) {
+            const idx = queueRows.value.findIndex((row) => row.id === leadId);
+            if (idx !== -1) {
+                queueRows.value.splice(idx, 1, data.lead);
+            }
+        }
+
+        await refreshAll(currentMeta.value.current_page);
+
+        const messageMap = {
+            assign: t('Assigned to you!'),
+            takeover: t('Lead taken over!'),
+            unassign: t('Assignment removed.'),
+        };
+        window.notyf?.open({
+            type: 'success',
+            message: messageMap[action] || t('Assigned to you!'),
+            duration: 2200,
+            position: { x: 'right', y: 'bottom' },
+            dismissible: true,
+        });
+    } catch (error) {
+        if (error?.response?.status === 409 && error.response.data?.lead) {
+            const idx = queueRows.value.findIndex((row) => row.id === leadId);
+            if (idx !== -1) {
+                queueRows.value.splice(idx, 1, error.response.data.lead);
+            }
+            const ownerName = error.response.data.assigned_to_name || t('A colleague');
+            window.notyf?.open({
+                type: 'warning',
+                message: `${ownerName} ${t('already took this lead.')}`,
+                duration: 2800,
+                position: { x: 'right', y: 'bottom' },
+                dismissible: true,
+            });
+            await fetchStats();
+        } else {
+            console.error('Error updating lead assignment:', error);
+            window.notyf?.open({
+                type: 'danger',
+                message: t('Could not update assignment.'),
+                duration: 2500,
+                position: { x: 'right', y: 'bottom' },
+                dismissible: true,
+            });
+        }
+    } finally {
+        const nextBusy = { ...busyAssignLeadIds.value };
+        delete nextBusy[leadId];
+        busyAssignLeadIds.value = nextBusy;
+    }
+};
+
 const quickLogCall = async (leadId, outcome) => {
     if (busyLeadIds.value[leadId]) return;
     busyLeadIds.value = { ...busyLeadIds.value, [leadId]: outcome };
@@ -394,10 +476,18 @@ const quickLogCall = async (leadId, outcome) => {
             complete_open_callbacks: activeTab.value === 'callbacks' || outcome === 'success',
         });
 
+        let removedFromToday = false;
         if (isQueueTab.value && data.lead) {
             const idx = queueRows.value.findIndex((row) => row.id === leadId);
             if (idx !== -1) {
-                if (activeTab.value === 'open' && data.lead.is_reached) {
+                if (activeTab.value === 'today') {
+                    if (data.lead.is_reached || (!includeCalledToday.value && outcome === 'failed' && !hasDueOrOverdueCallback(data.lead))) {
+                        queueRows.value.splice(idx, 1);
+                        removedFromToday = outcome === 'failed' && !data.lead.is_reached;
+                    } else {
+                        queueRows.value.splice(idx, 1, data.lead);
+                    }
+                } else if (activeTab.value === 'open' && data.lead.is_reached) {
                     queueRows.value.splice(idx, 1);
                 } else if (activeTab.value === 'callbacks' && !data.lead.next_callback) {
                     queueRows.value.splice(idx, 1);
@@ -414,7 +504,9 @@ const quickLogCall = async (leadId, outcome) => {
             message:
                 outcome === 'success'
                     ? t('Call marked as reached!')
-                    : `${t('Call attempt logged!')} (${data.lead?.attempts_count ?? ''})`,
+                    : (removedFromToday
+                        ? t('Call attempt logged! Done for today.')
+                        : `${t('Call attempt logged!')} (${data.lead?.attempts_count ?? ''})`),
             duration: 2200,
             position: { x: 'right', y: 'bottom' },
             dismissible: true,
@@ -838,6 +930,23 @@ onBeforeUnmount(() => {
                     type="button"
                     role="tab"
                     class="cd-tab"
+                    :class="{ 'cd-tab--active': activeTab === 'today' }"
+                    @click="switchTab('today')"
+                >
+                    <i class="fas fa-calendar-check"></i>
+                    <span>{{ t('To Do Today') }}</span>
+                    <span
+                        class="cd-tab-count"
+                        :class="activeTab === 'today' || summary.to_do_today_total > 0 ? 'cd-tab-count--primary' : ''"
+                    >
+                        {{ summary.to_do_today_total }}
+                    </span>
+                </button>
+
+                <button
+                    type="button"
+                    role="tab"
+                    class="cd-tab"
                     :class="{ 'cd-tab--active': activeTab === 'open' }"
                     @click="switchTab('open')"
                 >
@@ -920,14 +1029,56 @@ onBeforeUnmount(() => {
                     </select>
                 </div>
 
-                <div v-if="isQueueTab" class="cd-toolbar-select">
-                    <select class="form-select form-select-sm" v-model="attemptsFilter" @change="onFilterChange">
-                        <option value="all">{{ t('All Attempts') }}</option>
-                        <option value="none">{{ t('Never called (0)') }}</option>
-                        <option value="1_2">{{ t('1–2 Attempts') }}</option>
-                        <option value="3_plus">{{ t('3+ Attempts') }}</option>
-                    </select>
-                </div>
+                <template v-if="isQueueTab">
+                    <div class="cd-toolbar-select">
+                        <select class="form-select form-select-sm" v-model="attemptsFilter" @change="onFilterChange">
+                            <option value="all">{{ t('All Attempts') }}</option>
+                            <option value="none">{{ t('Never called (0)') }}</option>
+                            <option value="1_2">{{ t('1–2 Attempts') }}</option>
+                            <option value="3_plus">{{ t('3+ Attempts') }}</option>
+                        </select>
+                    </div>
+
+                    <template v-if="activeTab === 'today'">
+                        <div class="form-check form-switch mb-0 ms-1">
+                            <input
+                                class="form-check-input"
+                                type="checkbox"
+                                id="includeCalledTodaySwitch"
+                                v-model="includeCalledToday"
+                                @change="onFilterChange"
+                            >
+                            <label class="form-check-label small text-nowrap" for="includeCalledTodaySwitch">
+                                {{ t('Show called today') }}
+                                <span
+                                    v-if="!allTeamToday && summary.to_do_today_called_today > 0"
+                                    class="text-muted cd-num"
+                                >({{ summary.to_do_today_called_today }})</span>
+                            </label>
+                        </div>
+
+                        <div class="form-check form-switch mb-0 ms-1">
+                            <input
+                                class="form-check-input"
+                                type="checkbox"
+                                id="allTeamTodaySwitch"
+                                v-model="allTeamToday"
+                                @change="onFilterChange"
+                            >
+                            <label class="form-check-label small text-nowrap" for="allTeamTodaySwitch">
+                                {{ t('All team') }}
+                            </label>
+                        </div>
+                    </template>
+
+                    <div v-else class="cd-toolbar-select">
+                        <select class="form-select form-select-sm" v-model="assigneeFilter" @change="onFilterChange">
+                            <option value="all">{{ t('All Assignees') }}</option>
+                            <option value="unassigned">{{ t('Unassigned') }}</option>
+                            <option value="mine">{{ t('Assigned to me') }}</option>
+                        </select>
+                    </div>
+                </template>
 
                 <template v-else>
                     <div class="cd-toolbar-select">
@@ -968,6 +1119,7 @@ onBeforeUnmount(() => {
                                 <th>{{ t('Phone') }}</th>
                                 <th>{{ t('Campaign') }}</th>
                                 <th>{{ t('Attempts & Status') }}</th>
+                                <th v-if="isQueueTab">{{ t('Assigned') }}</th>
                                 <th class="text-end">{{ t('Actions') }}</th>
                             </tr>
                         </thead>
@@ -977,20 +1129,53 @@ onBeforeUnmount(() => {
                                 <td><span class="cd-skeleton" style="width: 65%;"></span></td>
                                 <td><span class="cd-skeleton" style="width: 80%;"></span></td>
                                 <td><span class="cd-skeleton" style="width: 60%;"></span></td>
+                                <td v-if="isQueueTab"><span class="cd-skeleton" style="width: 72%;"></span></td>
                                 <td class="text-end"><span class="cd-skeleton ms-auto" style="width: 170px;"></span></td>
                             </tr>
                         </tbody>
                     </table>
                 </div>
 
-                <!-- Call Queue Table (To Call / Callbacks / Reached) -->
+                <!-- Call Queue Table (To Do Today / To Call / Callbacks / Reached) -->
                 <template v-else-if="isQueueTab">
                     <div v-if="!queueRows.length" class="text-center py-5 px-3 text-muted">
-                        <i class="fas fa-check-circle fa-2x mb-2 text-success opacity-75"></i>
-                        <p class="mb-1 fw-semibold text-body">{{ t('No leads match the current view.') }}</p>
-                        <small v-if="activeTab === 'open'">
-                            {{ t('Everything in the selected filter has been reached, or no Phone Call stage is configured yet.') }}
-                        </small>
+                        <template v-if="activeTab === 'today'">
+                            <i class="fas fa-check-circle fa-2x mb-2 text-success opacity-75"></i>
+                            <p class="mb-1 fw-semibold text-body">{{ t('All caught up for today!') }}</p>
+                            <small class="d-block mb-3">
+                                <template v-if="!allTeamToday && summary.to_do_today_called_today > 0 && !includeCalledToday">
+                                    {{ summary.to_do_today_called_today }} {{ t('follow-up leads were already called today.') }}
+                                </template>
+                                <template v-else>
+                                    {{ t('No pending follow-ups or assigned calls for today. Pick new leads from To Call.') }}
+                                </template>
+                            </small>
+                            <div class="d-inline-flex flex-wrap justify-content-center gap-2">
+                                <button
+                                    type="button"
+                                    class="btn btn-sm btn-primary"
+                                    @click="switchTab('open')"
+                                >
+                                    <i class="fas fa-phone-alt me-1"></i>{{ t('Browse To Call') }}
+                                </button>
+                                <button
+                                    v-if="!allTeamToday && summary.to_do_today_called_today > 0 && !includeCalledToday"
+                                    type="button"
+                                    class="btn btn-sm cd-btn-details"
+                                    @click="showCalledTodayEmptyAction"
+                                >
+                                    <i class="fas fa-history"></i>
+                                    <span>{{ t('Show called today') }} ({{ summary.to_do_today_called_today }})</span>
+                                </button>
+                            </div>
+                        </template>
+                        <template v-else>
+                            <i class="fas fa-check-circle fa-2x mb-2 text-success opacity-75"></i>
+                            <p class="mb-1 fw-semibold text-body">{{ t('No leads match the current view.') }}</p>
+                            <small v-if="activeTab === 'open'">
+                                {{ t('Everything in the selected filter has been reached, or no Phone Call stage is configured yet.') }}
+                            </small>
+                        </template>
                     </div>
 
                     <div v-else class="table-responsive">
@@ -1000,6 +1185,7 @@ onBeforeUnmount(() => {
                                 <col class="cd-col-phone">
                                 <col class="cd-col-campaign">
                                 <col class="cd-col-status">
+                                <col class="cd-col-assigned">
                                 <col class="cd-col-actions">
                             </colgroup>
                             <thead>
@@ -1008,6 +1194,7 @@ onBeforeUnmount(() => {
                                     <th>{{ t('Phone') }}</th>
                                     <th>{{ t('Campaign') }}</th>
                                     <th>{{ t('Attempts & Status') }}</th>
+                                    <th>{{ t('Assigned') }}</th>
                                     <th class="text-end">{{ t('Actions') }}</th>
                                 </tr>
                             </thead>
@@ -1015,7 +1202,11 @@ onBeforeUnmount(() => {
                                 <tr
                                     v-for="(lead, rowIdx) in queueRows"
                                     :key="lead.id"
-                                    :class="{ 'cd-row-reached': lead.is_reached && activeTab !== 'reached' }"
+                                    :class="{
+                                        'cd-row-reached': lead.is_reached && activeTab !== 'reached',
+                                        'cd-row-assigned-other': lead.assigned_to && !lead.assigned_to.is_me && activeTab === 'open',
+                                        'cd-row-called-today': activeTab === 'today' && lead.called_today && !hasDueOrOverdueCallback(lead),
+                                    }"
                                 >
                                     <td>
                                         <div class="d-flex align-items-center gap-2 cd-min-w-0">
@@ -1102,6 +1293,12 @@ onBeforeUnmount(() => {
                                             <span v-if="lead.is_reached" class="badge badge-soft-success">
                                                 <i class="fas fa-check me-1"></i>{{ t('Reached') }}
                                             </span>
+                                            <span
+                                                v-if="activeTab === 'today' && lead.called_today"
+                                                class="badge badge-soft-secondary"
+                                            >
+                                                {{ t('Called today') }}
+                                            </span>
                                         </div>
 
                                         <div v-if="lead.last_call" class="small text-muted text-truncate mt-1 cd-num">
@@ -1121,6 +1318,99 @@ onBeforeUnmount(() => {
                                             :class="lead.next_callback.is_overdue ? 'text-danger fw-semibold' : 'text-info'"
                                         >
                                             <i class="fas fa-clock me-1"></i>{{ formatShortDateTime(lead.next_callback.date) }}
+                                        </div>
+                                    </td>
+
+                                    <td>
+                                        <div class="cd-assigned-cell">
+                                            <template v-if="!lead.assigned_to">
+                                                <button
+                                                    v-if="canManageActivities"
+                                                    type="button"
+                                                    class="cd-assign-btn"
+                                                    :disabled="!!busyAssignLeadIds[lead.id]"
+                                                    @click="handleAssignLead(lead.id, 'assign')"
+                                                    :title="t('Assign this call to yourself')"
+                                                >
+                                                    <span
+                                                        v-if="busyAssignLeadIds[lead.id] === 'assign'"
+                                                        class="spinner-border spinner-border-sm"
+                                                    ></span>
+                                                    <i v-else class="fas fa-user-plus"></i>
+                                                    <span>{{ t('Assign to me') }}</span>
+                                                </button>
+                                                <span v-else class="small text-muted">—</span>
+                                            </template>
+
+                                            <template v-else-if="lead.assigned_to.is_me">
+                                                <div class="cd-assignee-pill cd-assignee-pill--me" :title="lead.assigned_to.name">
+                                                    <span class="cd-assignee-avatar cd-assignee-avatar--me" aria-hidden="true">
+                                                        {{ lead.assigned_to.initials }}
+                                                    </span>
+                                                    <span class="cd-assignee-name">{{ t('You') }}</span>
+                                                    <button
+                                                        v-if="canManageActivities"
+                                                        type="button"
+                                                        class="cd-unassign-btn"
+                                                        :disabled="!!busyAssignLeadIds[lead.id]"
+                                                        @click="handleAssignLead(lead.id, 'unassign')"
+                                                        :title="t('Unassign')"
+                                                        :aria-label="t('Unassign')"
+                                                    >
+                                                        <span
+                                                            v-if="busyAssignLeadIds[lead.id] === 'unassign'"
+                                                            class="spinner-border spinner-border-sm"
+                                                        ></span>
+                                                        <i v-else class="fas fa-times"></i>
+                                                    </button>
+                                                </div>
+                                            </template>
+
+                                            <template v-else>
+                                                <div class="cd-assignee-stack">
+                                                    <div class="cd-assignee-pill cd-assignee-pill--other" :title="lead.assigned_to.name">
+                                                        <span class="cd-assignee-avatar cd-assignee-avatar--other" aria-hidden="true">
+                                                            {{ lead.assigned_to.initials }}
+                                                        </span>
+                                                        <span class="cd-assignee-name">{{ lead.assigned_to.name }}</span>
+                                                    </div>
+
+                                                    <template v-if="canManageActivities">
+                                                        <div
+                                                            v-if="confirmTakeoverLeadId === lead.id"
+                                                            class="cd-takeover-confirm"
+                                                        >
+                                                            <span class="small text-muted">{{ t('Take over?') }}</span>
+                                                            <button
+                                                                type="button"
+                                                                class="cd-takeover-yes"
+                                                                :disabled="!!busyAssignLeadIds[lead.id]"
+                                                                @click="handleAssignLead(lead.id, 'takeover')"
+                                                            >
+                                                                {{ t('Yes') }}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                class="cd-takeover-cancel"
+                                                                @click="confirmTakeoverLeadId = null"
+                                                            >
+                                                                {{ t('Cancel') }}
+                                                            </button>
+                                                        </div>
+                                                        <button
+                                                            v-else
+                                                            type="button"
+                                                            class="cd-takeover-trigger"
+                                                            :disabled="!!busyAssignLeadIds[lead.id]"
+                                                            @click="confirmTakeoverLeadId = lead.id"
+                                                            :title="`${t('Assigned to')} ${lead.assigned_to.name} — ${t('Take over')}`"
+                                                        >
+                                                            <i class="fas fa-exchange-alt"></i>
+                                                            <span>{{ t('Take over') }}</span>
+                                                        </button>
+                                                    </template>
+                                                </div>
+                                            </template>
                                         </div>
                                     </td>
 
@@ -1308,7 +1598,100 @@ onBeforeUnmount(() => {
                                         <td class="small text-truncate" :title="call.user_name || ''">
                                             {{ call.user_name || '—' }}
                                         </td>
-                                        <td class="text-end">
+                                        <td>
+                                        <div class="cd-assigned-cell">
+                                            <template v-if="!lead.assigned_to">
+                                                <button
+                                                    v-if="canManageActivities"
+                                                    type="button"
+                                                    class="cd-assign-btn"
+                                                    :disabled="!!busyAssignLeadIds[lead.id]"
+                                                    @click="handleAssignLead(lead.id, 'assign')"
+                                                    :title="t('Assign this call to yourself')"
+                                                >
+                                                    <span
+                                                        v-if="busyAssignLeadIds[lead.id] === 'assign'"
+                                                        class="spinner-border spinner-border-sm"
+                                                    ></span>
+                                                    <i v-else class="fas fa-user-plus"></i>
+                                                    <span>{{ t('Assign to me') }}</span>
+                                                </button>
+                                                <span v-else class="small text-muted">—</span>
+                                            </template>
+
+                                            <template v-else-if="lead.assigned_to.is_me">
+                                                <div class="cd-assignee-pill cd-assignee-pill--me" :title="lead.assigned_to.name">
+                                                    <span class="cd-assignee-avatar cd-assignee-avatar--me" aria-hidden="true">
+                                                        {{ lead.assigned_to.initials }}
+                                                    </span>
+                                                    <span class="cd-assignee-name">{{ t('You') }}</span>
+                                                    <button
+                                                        v-if="canManageActivities"
+                                                        type="button"
+                                                        class="cd-unassign-btn"
+                                                        :disabled="!!busyAssignLeadIds[lead.id]"
+                                                        @click="handleAssignLead(lead.id, 'unassign')"
+                                                        :title="t('Unassign')"
+                                                        :aria-label="t('Unassign')"
+                                                    >
+                                                        <span
+                                                            v-if="busyAssignLeadIds[lead.id] === 'unassign'"
+                                                            class="spinner-border spinner-border-sm"
+                                                        ></span>
+                                                        <i v-else class="fas fa-times"></i>
+                                                    </button>
+                                                </div>
+                                            </template>
+
+                                            <template v-else>
+                                                <div class="cd-assignee-stack">
+                                                    <div class="cd-assignee-pill cd-assignee-pill--other" :title="lead.assigned_to.name">
+                                                        <span class="cd-assignee-avatar cd-assignee-avatar--other" aria-hidden="true">
+                                                            {{ lead.assigned_to.initials }}
+                                                        </span>
+                                                        <span class="cd-assignee-name">{{ lead.assigned_to.name }}</span>
+                                                    </div>
+
+                                                    <template v-if="canManageActivities">
+                                                        <div
+                                                            v-if="confirmTakeoverLeadId === lead.id"
+                                                            class="cd-takeover-confirm"
+                                                        >
+                                                            <span class="small text-muted">{{ t('Take over?') }}</span>
+                                                            <button
+                                                                type="button"
+                                                                class="cd-takeover-yes"
+                                                                :disabled="!!busyAssignLeadIds[lead.id]"
+                                                                @click="handleAssignLead(lead.id, 'takeover')"
+                                                            >
+                                                                {{ t('Yes') }}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                class="cd-takeover-cancel"
+                                                                @click="confirmTakeoverLeadId = null"
+                                                            >
+                                                                {{ t('Cancel') }}
+                                                            </button>
+                                                        </div>
+                                                        <button
+                                                            v-else
+                                                            type="button"
+                                                            class="cd-takeover-trigger"
+                                                            :disabled="!!busyAssignLeadIds[lead.id]"
+                                                            @click="confirmTakeoverLeadId = lead.id"
+                                                            :title="`${t('Assigned to')} ${lead.assigned_to.name} — ${t('Take over')}`"
+                                                        >
+                                                            <i class="fas fa-exchange-alt"></i>
+                                                            <span>{{ t('Take over') }}</span>
+                                                        </button>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </td>
+
+                                    <td class="text-end">
                                             <button
                                                 type="button"
                                                 class="btn btn-sm cd-btn-details"
@@ -1429,6 +1812,7 @@ onBeforeUnmount(() => {
             :campaign-color-ids="campaignColorIds"
             @call-logged="handleDrawerUpdate"
             @activity-deleted="handleDrawerUpdate"
+            @assignment-changed="handleDrawerUpdate"
             @lead-lost="handleLeadLost"
         />
 
@@ -1767,16 +2151,17 @@ onBeforeUnmount(() => {
         table-layout: fixed;
     }
 
-    .cd-col-contact { width: 22%; }
-    .cd-col-phone { width: 16%; }
-    .cd-col-campaign { width: 15%; }
-    .cd-col-status { width: 16%; }
-    .cd-col-actions { width: 31%; }
+    .cd-col-contact { width: 18%; }
+    .cd-col-phone { width: 14%; }
+    .cd-col-campaign { width: 13%; }
+    .cd-col-status { width: 14%; }
+    .cd-col-assigned { width: 13%; }
+    .cd-col-actions { width: 28%; }
 }
 
 @media (max-width: 991.98px) {
     .cd-table--queue {
-        min-width: 920px;
+        min-width: 1040px;
     }
 
     .cd-table--recent {
@@ -1797,6 +2182,194 @@ onBeforeUnmount(() => {
 
 .cd-row-reached {
     --bs-table-bg: rgba(75, 191, 115, 0.05);
+}
+
+.cd-row-assigned-other {
+    --bs-table-bg: rgba(248, 250, 252, 0.85);
+}
+
+.cd-row-assigned-other > td:first-child {
+    box-shadow: inset 3px 0 0 #cbd5e1;
+}
+
+.cd-row-called-today > td {
+    opacity: 0.78;
+}
+
+/* Assigned Column Controls */
+.cd-assigned-cell {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+
+.cd-assign-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.24rem 0.58rem;
+    border-radius: 999px;
+    border: 1px dashed #b9c9de;
+    background: #ffffff;
+    color: #3b5998;
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.25;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cd-assign-btn:hover:not(:disabled) {
+    background: #eef4ff;
+    border-style: solid;
+    border-color: #3f80ea;
+    color: #245ec0;
+}
+
+.cd-assign-btn:disabled {
+    opacity: 0.65;
+    cursor: default;
+}
+
+.cd-assignee-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.2rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.cd-assignee-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    max-width: 100%;
+    padding: 0.18rem 0.45rem 0.18rem 0.22rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.25;
+}
+
+.cd-assignee-pill--me {
+    background: rgba(63, 128, 234, 0.12);
+    border: 1px solid rgba(63, 128, 234, 0.28);
+    color: #1f53b5;
+}
+
+.cd-assignee-pill--other {
+    background: #f1f5f9;
+    border: 1px solid #dbe3ec;
+    color: #475569;
+}
+
+.cd-assignee-avatar {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.62rem;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.cd-assignee-avatar--me {
+    background: #3f80ea;
+    color: #ffffff;
+}
+
+.cd-assignee-avatar--other {
+    background: #cbd5e1;
+    color: #334155;
+}
+
+.cd-assignee-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cd-unassign-btn {
+    border: 0;
+    background: transparent;
+    color: #5b7bb6;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.65rem;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.cd-unassign-btn:hover:not(:disabled) {
+    background: rgba(63, 128, 234, 0.18);
+    color: #1e40af;
+}
+
+.cd-takeover-trigger {
+    border: 0;
+    background: transparent;
+    padding: 0 0.2rem;
+    color: #64748b;
+    font-size: 0.71rem;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+
+.cd-takeover-trigger:hover:not(:disabled) {
+    color: #245ec0;
+    text-decoration: underline;
+}
+
+.cd-takeover-confirm {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    flex-wrap: wrap;
+}
+
+.cd-takeover-yes {
+    border: 1px solid #3f80ea;
+    background: #3f80ea;
+    color: #ffffff;
+    border-radius: 4px;
+    padding: 0.05rem 0.38rem;
+    font-size: 0.69rem;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+}
+
+.cd-takeover-yes:hover:not(:disabled) {
+    background: #2f6fd8;
+}
+
+.cd-takeover-cancel {
+    border: 1px solid #d5dce3;
+    background: #ffffff;
+    color: #475569;
+    border-radius: 4px;
+    padding: 0.05rem 0.35rem;
+    font-size: 0.69rem;
+    line-height: 1.3;
+    cursor: pointer;
+}
+
+.cd-takeover-cancel:hover {
+    background: #f1f5f9;
 }
 
 /* Action Controls */
