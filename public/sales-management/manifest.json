@@ -11,14 +11,14 @@
     "src": "node_modules/@fortawesome/fontawesome-free/webfonts/fa-solid-900.woff2"
   },
   "src/resources/js/app.js": {
-    "file": "assets/app-BAKqZvUH.js",
+    "file": "assets/app-DsXT0TyX.js",
     "src": "src/resources/js/app.js",
     "isEntry": true,
     "imports": [
       "_vendor-7G_6rENW.js"
     ],
     "css": [
-      "assets/app-ie58eAGz.css"
+      "assets/app-DO5BXflZ.css"
     ]
   },
   "src/resources/scss/light.scss": {
