@@ -113,6 +113,15 @@ it('normalizes incoming callback timestamps into the configured app timezone', f
     }
 });
 
+it('resolves user initials for assignment avatars', function () {
+    $service = new \Teamtnt\SalesManagement\Services\CallDashboardService;
+
+    expect($service->resolveUserInitials('Marko Horvat'))->toBe('MH');
+    expect($service->resolveUserInitials('Anna'))->toBe('A');
+    expect($service->resolveUserInitials('  Ivan   Kralj  '))->toBe('IK');
+    expect($service->resolveUserInitials(null))->toBe('U');
+});
+
 /*
 |--------------------------------------------------------------------------
 | MySQL-backed Feature Tests (mirrors HttpSmokeTest.php setup)
@@ -406,4 +415,157 @@ it('moves a lead to the Lost stage from the drawer without inflating reached sta
         ->assertOk()
         ->assertJsonPath('summary.to_call_total', 1)
         ->assertJsonPath('summary.reached_total', 0);
+});
+
+it('handles lead assignment, first-click-wins conflicts, takeover, unassign, and auto-assign on call', function () {
+    bootCallDashboardMysqlTest($this);
+
+    $colleague = (new User)->forceFill([
+        'name' => 'Colleague Rep',
+        'email' => 'colleague-'.uniqid().'@example.com',
+        'password' => 'not-a-real-hash',
+    ]);
+    $colleague->save();
+
+    // 1. Rep 1 assigns leadOne -> assigned
+    $this->postJson(route('teamtnt.sales-management.dashboard.leads.assign', $this->leadOne), ['action' => 'assign'])
+        ->assertOk()
+        ->assertJsonPath('status', 'assigned')
+        ->assertJsonPath('lead.assigned_to.id', $this->user->id)
+        ->assertJsonPath('lead.assigned_to.is_me', true)
+        ->assertJsonPath('lead.assigned_to.initials', 'TR');
+
+    // 2. Colleague tries to assign the already-assigned leadOne -> 409 conflict (first-click-wins)
+    $this->actingAs($colleague);
+    $this->postJson(route('teamtnt.sales-management.dashboard.leads.assign', $this->leadOne), ['action' => 'assign'])
+        ->assertStatus(409)
+        ->assertJsonPath('status', 'already_assigned')
+        ->assertJsonPath('assigned_to_name', 'Test Rep')
+        ->assertJsonPath('lead.assigned_to.id', $this->user->id)
+        ->assertJsonPath('lead.assigned_to.is_me', false);
+
+    // 3. Colleague logs a call on leadOne without taking over -> existing owner stays intact
+    $this->postJson(route('teamtnt.sales-management.dashboard.leads.call', $this->leadOne), ['outcome' => 'failed'])
+        ->assertOk()
+        ->assertJsonPath('lead.assigned_to.id', $this->user->id);
+
+    // 4. Colleague logs a call on unassigned leadTwo -> auto-assigns to colleague
+    $this->postJson(route('teamtnt.sales-management.dashboard.leads.call', $this->leadTwo), ['outcome' => 'failed'])
+        ->assertOk()
+        ->assertJsonPath('lead.assigned_to.id', $colleague->id)
+        ->assertJsonPath('lead.assigned_to.is_me', true);
+
+    // 5. Colleague explicitly takes over leadOne -> succeeds
+    $this->postJson(route('teamtnt.sales-management.dashboard.leads.assign', $this->leadOne), ['action' => 'takeover'])
+        ->assertOk()
+        ->assertJsonPath('status', 'assigned')
+        ->assertJsonPath('lead.assigned_to.id', $colleague->id)
+        ->assertJsonPath('lead.assigned_to.is_me', true);
+
+    // 6. Colleague unassigns leadOne -> unassigned
+    $this->postJson(route('teamtnt.sales-management.dashboard.leads.assign', $this->leadOne), ['action' => 'unassign'])
+        ->assertOk()
+        ->assertJsonPath('status', 'unassigned')
+        ->assertJsonPath('lead.assigned_to', null);
+
+    // 7. Permission gate: view-activities=false forbids assign
+    \Illuminate\Support\Facades\Gate::define(config('sales-management.permission_prefix').'.view-activities', fn () => false);
+    $this->postJson(route('teamtnt.sales-management.dashboard.leads.assign', $this->leadOne), ['action' => 'assign'])
+        ->assertForbidden();
+});
+
+it('builds the To Do Today personal queue with done-for-today cooldown and assignee filtering in To Call', function () {
+    bootCallDashboardMysqlTest($this);
+
+    $colleague = (new User)->forceFill([
+        'name' => 'Colleague Rep',
+        'email' => 'colleague-'.uniqid().'@example.com',
+        'password' => 'not-a-real-hash',
+    ]);
+    $colleague->save();
+
+    $contactThree = Contact::factory()->create([
+        'firstname' => 'Clara',
+        'lastname' => 'Call',
+        'company_name' => 'Call GmbH',
+        'phone' => '+49 170 3333333',
+    ]);
+    $leadThree = Lead::create([
+        'campaign_id' => $this->campaign->id,
+        'contact_id' => $contactThree->id,
+        'pipeline_id' => $this->pipeline->id,
+        'pipeline_stage_id' => $this->phoneStage->id,
+    ]);
+
+    // leadOne: assigned to current user (no attempts yet) -> appears in To Do Today
+    $this->leadOne->update([
+        'assigned_to' => $this->user->id,
+        'assigned_at' => now(),
+    ]);
+
+    // leadTwo: unassigned, but current user called Not reached yesterday -> appears in To Do Today (legacy follow-up)
+    LeadActivity::create([
+        'lead_id' => $this->leadTwo->id,
+        'created_by' => $this->user->id,
+        'type' => LeadActivity::ACTIVITY_TYPE_CALL,
+        'start_date' => now()->subDay(),
+        'description' => LeadActivity::CALL_OUTCOME_FAILED,
+        'is_done' => true,
+    ]);
+
+    // leadThree: assigned to colleague -> must NOT appear in personal To Do Today, must appear in all_team=1
+    $leadThree->update([
+        'assigned_to' => $colleague->id,
+        'assigned_at' => now(),
+    ]);
+
+    $this->getJson(route('teamtnt.sales-management.dashboard.stats', ['campaign_id' => $this->campaign->id]))
+        ->assertOk()
+        ->assertJsonPath('summary.to_do_today_total', 2)
+        ->assertJsonPath('summary.to_do_today_called_today', 0)
+        ->assertJsonPath('summary.assigned_to_me_total', 1);
+
+    $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'campaign_id' => $this->campaign->id]))
+        ->assertOk()
+        ->assertJsonCount(2, 'data');
+
+    $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'all_team' => 1, 'campaign_id' => $this->campaign->id]))
+        ->assertOk()
+        ->assertJsonCount(3, 'data');
+
+    // Calling Not reached on leadTwo today hides it from active To Do Today (done for today)
+    $this->postJson(route('teamtnt.sales-management.dashboard.leads.call', $this->leadTwo), ['outcome' => 'failed'])
+        ->assertOk();
+
+    $this->getJson(route('teamtnt.sales-management.dashboard.stats', ['campaign_id' => $this->campaign->id]))
+        ->assertOk()
+        ->assertJsonPath('summary.to_do_today_total', 1)
+        ->assertJsonPath('summary.to_do_today_called_today', 1);
+
+    $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'campaign_id' => $this->campaign->id]))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $this->leadOne->id);
+
+    // Toggling include_called_today=1 reveals leadTwo again
+    $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'include_called_today' => 1, 'campaign_id' => $this->campaign->id]))
+        ->assertOk()
+        ->assertJsonCount(2, 'data');
+
+    // In To Call (tab=open), assignee=mine returns leadOne + auto-assigned leadTwo, assignee=unassigned returns 0,
+    // and default ordering keeps own/unassigned ahead of colleague's leadThree
+    $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'open', 'assignee' => 'mine', 'campaign_id' => $this->campaign->id]))
+        ->assertOk()
+        ->assertJsonCount(2, 'data');
+
+    $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'open', 'assignee' => 'unassigned', 'campaign_id' => $this->campaign->id]))
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+
+    $openIds = $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'open', 'campaign_id' => $this->campaign->id]))
+        ->assertOk()
+        ->assertJsonCount(3, 'data')
+        ->json('data.*.id');
+
+    expect(end($openIds))->toBe($leadThree->id);
 });
