@@ -40,7 +40,9 @@ const submittingNote = ref(false);
 const submittingLost = ref(false);
 const submittingAssign = ref(false);
 const confirmTakeover = ref(false);
+const copiedPhone = ref(false);
 const details = ref(null);
+let copyPhoneTimer = null;
 
 const outcome = ref('failed');
 const callNote = ref('');
@@ -145,6 +147,22 @@ const resetForms = () => {
     showLostConfirm.value = false;
     lostReason.value = '';
     confirmTakeover.value = false;
+    copiedPhone.value = false;
+};
+
+const copyPhone = async () => {
+    const phone = contact.value?.phone;
+    if (!phone) return;
+    try {
+        await navigator.clipboard?.writeText(phone);
+        copiedPhone.value = true;
+        clearTimeout(copyPhoneTimer);
+        copyPhoneTimer = setTimeout(() => {
+            copiedPhone.value = false;
+        }, 1500);
+    } catch {
+        // Ignore clipboard errors in restricted contexts
+    }
 };
 
 const fetchDetails = async () => {
@@ -433,6 +451,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    clearTimeout(copyPhoneTimer);
     if (drawerRef.value) {
         drawerRef.value.removeEventListener('hidden.bs.offcanvas', handleHidden);
     }
@@ -518,18 +537,23 @@ watch(
                 <!-- 1. Contact Card -->
                 <div class="cd-section-card mb-3">
                     <div v-if="contact?.phone" class="mb-3">
-                        <a :href="`tel:${contact.phone}`" class="cd-dial-btn">
-                            <span class="cd-dial-btn-left">
-                                <span class="cd-dial-icon">
+                        <div class="cd-phone-display">
+                            <span class="cd-phone-display-left">
+                                <span class="cd-phone-display-icon" aria-hidden="true">
                                     <i class="fas fa-phone-alt"></i>
                                 </span>
-                                <span class="cd-dial-number cd-num">{{ contact.phone }}</span>
+                                <span class="cd-phone-display-number cd-num">{{ contact.phone }}</span>
                             </span>
-                            <span class="cd-dial-cta">
-                                {{ t('Call now') }}
-                                <i class="fas fa-arrow-right ms-1"></i>
-                            </span>
-                        </a>
+                            <button
+                                type="button"
+                                class="cd-copy-phone-btn"
+                                @click="copyPhone"
+                                :title="copiedPhone ? t('Copied') : t('Copy phone number')"
+                                :aria-label="copiedPhone ? t('Copied') : t('Copy phone number')"
+                            >
+                                <i :class="copiedPhone ? 'fas fa-check text-success' : 'far fa-copy'"></i>
+                            </button>
+                        </div>
                     </div>
                     <div v-else class="text-danger small mb-3">
                         <i class="fas fa-phone-slash me-1"></i>{{ t('No phone number stored') }}
@@ -1057,58 +1081,67 @@ watch(
     font-variant-numeric: tabular-nums;
 }
 
-/* Primary Dial Button - explicit white text overriding AppStack defaults */
-.cd-dial-btn {
+/* Highlighted Phone Display (selectable, no tel: link) */
+.cd-phone-display {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
     padding: 0.6rem 0.85rem;
     border-radius: 8px;
-    background: #3f80ea;
-    color: #ffffff !important;
-    text-decoration: none;
-    transition: background-color 0.15s ease, transform 0.15s ease;
+    background: #f0f6ff;
+    border: 1px solid #c7dcfa;
 }
 
-.cd-dial-btn:hover {
-    background: #2f6fd8;
-    color: #ffffff !important;
-    text-decoration: none;
-}
-
-.cd-dial-btn-left {
+.cd-phone-display-left {
     display: inline-flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.65rem;
     min-width: 0;
 }
 
-.cd-dial-icon {
-    width: 28px;
-    height: 28px;
+.cd-phone-display-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    background: rgba(63, 128, 234, 0.14);
+    color: #245ec0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.82rem;
+    flex-shrink: 0;
+}
+
+.cd-phone-display-number {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #1e293b;
+    letter-spacing: 0.02em;
+    user-select: all;
+}
+
+.cd-copy-phone-btn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
     border-radius: 6px;
-    background: rgba(255, 255, 255, 0.18);
-    color: #ffffff;
+    border: 1px solid #d5e3f8;
+    background: #ffffff;
+    color: #475569;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     font-size: 0.8rem;
     flex-shrink: 0;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.cd-dial-number {
-    font-size: 0.95rem;
-    font-weight: 600;
-    color: #ffffff;
-    letter-spacing: 0.01em;
-}
-
-.cd-dial-cta {
-    font-size: 0.78rem;
-    font-weight: 500;
-    color: rgba(255, 255, 255, 0.92);
-    white-space: nowrap;
+.cd-copy-phone-btn:hover {
+    background: #e8f0fe;
+    border-color: #9dc0f5;
+    color: #1d4ed8;
 }
 
 .cd-info-row {
