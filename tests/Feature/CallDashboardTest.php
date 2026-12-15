@@ -513,7 +513,7 @@ it('builds the To Do Today personal queue with done-for-today cooldown and assig
         'is_done' => true,
     ]);
 
-    // leadThree: assigned to colleague -> must NOT appear in personal To Do Today, must appear in all_team=1
+    // leadThree: assigned to colleague -> must NEVER appear in personal To Do Today, even if all_team=1 is passed
     $leadThree->update([
         'assigned_to' => $colleague->id,
         'assigned_at' => now(),
@@ -531,7 +531,7 @@ it('builds the To Do Today personal queue with done-for-today cooldown and assig
 
     $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'all_team' => 1, 'campaign_id' => $this->campaign->id]))
         ->assertOk()
-        ->assertJsonCount(3, 'data');
+        ->assertJsonCount(2, 'data');
 
     // Calling Not reached on leadTwo today hides it from active To Do Today (done for today)
     $this->postJson(route('teamtnt.sales-management.dashboard.leads.call', $this->leadTwo), ['outcome' => 'failed'])
@@ -540,9 +540,7 @@ it('builds the To Do Today personal queue with done-for-today cooldown and assig
     $this->getJson(route('teamtnt.sales-management.dashboard.stats', ['campaign_id' => $this->campaign->id]))
         ->assertOk()
         ->assertJsonPath('summary.to_do_today_total', 1)
-        ->assertJsonPath('summary.to_do_today_called_today', 1)
-        ->assertJsonPath('summary.to_do_today_team_total', 2)
-        ->assertJsonPath('summary.to_do_today_team_called_today', 1);
+        ->assertJsonPath('summary.to_do_today_called_today', 1);
 
     $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'campaign_id' => $this->campaign->id]))
         ->assertOk()

@@ -271,10 +271,8 @@ class CallDashboardService
             ->where($activitiesTable.'.start_date', '>=', $periodStart)
             ->count();
 
-        $toDoTodayTotal = $this->applyTodayTodoScope(clone $phoneLeadsQuery, $userId, false, 'pending')->count();
-        $toDoTodayCalledToday = $this->applyTodayTodoScope(clone $phoneLeadsQuery, $userId, false, 'called_today')->count();
-        $toDoTodayTeamTotal = $this->applyTodayTodoScope(clone $phoneLeadsQuery, $userId, true, 'pending')->count();
-        $toDoTodayTeamCalledToday = $this->applyTodayTodoScope(clone $phoneLeadsQuery, $userId, true, 'called_today')->count();
+        $toDoTodayTotal = $this->applyTodayTodoScope(clone $phoneLeadsQuery, $userId, 'pending')->count();
+        $toDoTodayCalledToday = $this->applyTodayTodoScope(clone $phoneLeadsQuery, $userId, 'called_today')->count();
 
         $assignedToMeTotal = $userId
             ? (clone $phoneLeadsQuery)
@@ -307,8 +305,6 @@ class CallDashboardService
             'callbacks_overdue' => $callbacksOverdue,
             'to_do_today_total' => $toDoTodayTotal,
             'to_do_today_called_today' => $toDoTodayCalledToday,
-            'to_do_today_team_total' => $toDoTodayTeamTotal,
-            'to_do_today_team_called_today' => $toDoTodayTeamCalledToday,
             'assigned_to_me_total' => $assignedToMeTotal,
         ];
     }
@@ -489,11 +485,11 @@ class CallDashboardService
     }
 
     /**
-     * Scope a leads query (DB Builder or Eloquent) to the "To Do Today" worklist.
+     * Scope a leads query (DB Builder or Eloquent) strictly to the logged-in user's "To Do Today" worklist.
      *
      * @param  string  $todayStatus  'pending' | 'called_today' | 'all'
      */
-    protected function applyTodayTodoScope($query, ?int $userId, bool $allTeam = false, string $todayStatus = 'pending')
+    protected function applyTodayTodoScope($query, ?int $userId, string $todayStatus = 'pending')
     {
         $leadsTable = $this->table('leads');
         $activitiesTable = $this->table('lead_activities');
@@ -512,62 +508,13 @@ class CallDashboardService
                 ->where($activitiesTable.'.description', 'like', $successLike);
         });
 
-        // Ownership / relevance filter
-        if (! $allTeam) {
-            if (! $userId) {
-                $query->whereRaw('1 = 0');
-            } else {
-                $query->where(function ($ownerQ) use ($leadsTable, $activitiesTable, $userId, $successLike, $failedLike, $todayEnd) {
-                    $ownerQ->where($leadsTable.'.assigned_to', $userId)
-                        ->orWhereExists(function ($cbSub) use ($activitiesTable, $leadsTable, $userId, $todayEnd) {
-                            $cbSub->selectRaw('1')
-                                ->from($activitiesTable)
-                                ->whereColumn($activitiesTable.'.lead_id', $leadsTable.'.id')
-                                ->where($activitiesTable.'.type', LeadActivity::ACTIVITY_TYPE_CALL)
-                                ->where(function ($doneQ) use ($activitiesTable) {
-                                    $doneQ->where($activitiesTable.'.is_done', 0)
-                                        ->orWhereNull($activitiesTable.'.is_done');
-                                })
-                                ->whereNotNull($activitiesTable.'.start_date')
-                                ->where($activitiesTable.'.start_date', '<=', $todayEnd)
-                                ->where($activitiesTable.'.created_by', $userId);
-                        })
-                        ->orWhere(function ($legacyQ) use ($leadsTable, $activitiesTable, $userId, $successLike, $failedLike) {
-                            $legacyQ->whereNull($leadsTable.'.assigned_to')
-                                ->whereExists(function ($callSub) use ($activitiesTable, $leadsTable, $userId, $successLike, $failedLike) {
-                                    $callSub->selectRaw('1')
-                                        ->from($activitiesTable.' as la')
-                                        ->whereColumn('la.lead_id', $leadsTable.'.id')
-                                        ->where('la.type', LeadActivity::ACTIVITY_TYPE_CALL)
-                                        ->where('la.is_done', 1)
-                                        ->where('la.description', 'like', $failedLike)
-                                        ->where('la.created_by', $userId)
-                                        ->whereNotExists(function ($newerSub) use ($activitiesTable, $successLike, $failedLike) {
-                                            $newerSub->selectRaw('1')
-                                                ->from($activitiesTable.' as la2')
-                                                ->whereColumn('la2.lead_id', 'la.lead_id')
-                                                ->where('la2.type', LeadActivity::ACTIVITY_TYPE_CALL)
-                                                ->where('la2.is_done', 1)
-                                                ->where(function ($typeQ) use ($successLike, $failedLike) {
-                                                    $typeQ->where('la2.description', 'like', $successLike)
-                                                        ->orWhere('la2.description', 'like', $failedLike);
-                                                })
-                                                ->where(function ($cmpQ) {
-                                                    $cmpQ->whereColumn('la2.start_date', '>', 'la.start_date')
-                                                        ->orWhere(function ($tieQ) {
-                                                            $tieQ->whereColumn('la2.start_date', 'la.start_date')
-                                                                ->whereColumn('la2.id', '>', 'la.id');
-                                                        });
-                                                });
-                                        });
-                                });
-                        });
-                });
-            }
+        // Strictly personal ownership / relevance filter for the logged-in user
+        if (! $userId) {
+            $query->whereRaw('1 = 0');
         } else {
-            $query->where(function ($teamQ) use ($leadsTable, $activitiesTable, $failedLike, $todayEnd) {
-                $teamQ->whereNotNull($leadsTable.'.assigned_to')
-                    ->orWhereExists(function ($cbSub) use ($activitiesTable, $leadsTable, $todayEnd) {
+            $query->where(function ($ownerQ) use ($leadsTable, $activitiesTable, $userId, $successLike, $failedLike, $todayEnd) {
+                $ownerQ->where($leadsTable.'.assigned_to', $userId)
+                    ->orWhereExists(function ($cbSub) use ($activitiesTable, $leadsTable, $userId, $todayEnd) {
                         $cbSub->selectRaw('1')
                             ->from($activitiesTable)
                             ->whereColumn($activitiesTable.'.lead_id', $leadsTable.'.id')
@@ -577,15 +524,38 @@ class CallDashboardService
                                     ->orWhereNull($activitiesTable.'.is_done');
                             })
                             ->whereNotNull($activitiesTable.'.start_date')
-                            ->where($activitiesTable.'.start_date', '<=', $todayEnd);
+                            ->where($activitiesTable.'.start_date', '<=', $todayEnd)
+                            ->where($activitiesTable.'.created_by', $userId);
                     })
-                    ->orWhereExists(function ($failedSub) use ($activitiesTable, $leadsTable, $failedLike) {
-                        $failedSub->selectRaw('1')
-                            ->from($activitiesTable)
-                            ->whereColumn($activitiesTable.'.lead_id', $leadsTable.'.id')
-                            ->where($activitiesTable.'.type', LeadActivity::ACTIVITY_TYPE_CALL)
-                            ->where($activitiesTable.'.is_done', 1)
-                            ->where($activitiesTable.'.description', 'like', $failedLike);
+                    ->orWhere(function ($legacyQ) use ($leadsTable, $activitiesTable, $userId, $successLike, $failedLike) {
+                        $legacyQ->whereNull($leadsTable.'.assigned_to')
+                            ->whereExists(function ($callSub) use ($activitiesTable, $leadsTable, $userId, $successLike, $failedLike) {
+                                $callSub->selectRaw('1')
+                                    ->from($activitiesTable.' as la')
+                                    ->whereColumn('la.lead_id', $leadsTable.'.id')
+                                    ->where('la.type', LeadActivity::ACTIVITY_TYPE_CALL)
+                                    ->where('la.is_done', 1)
+                                    ->where('la.description', 'like', $failedLike)
+                                    ->where('la.created_by', $userId)
+                                    ->whereNotExists(function ($newerSub) use ($activitiesTable, $successLike, $failedLike) {
+                                        $newerSub->selectRaw('1')
+                                            ->from($activitiesTable.' as la2')
+                                            ->whereColumn('la2.lead_id', 'la.lead_id')
+                                            ->where('la2.type', LeadActivity::ACTIVITY_TYPE_CALL)
+                                            ->where('la2.is_done', 1)
+                                            ->where(function ($typeQ) use ($successLike, $failedLike) {
+                                                $typeQ->where('la2.description', 'like', $successLike)
+                                                    ->orWhere('la2.description', 'like', $failedLike);
+                                            })
+                                            ->where(function ($cmpQ) {
+                                                $cmpQ->whereColumn('la2.start_date', '>', 'la.start_date')
+                                                    ->orWhere(function ($tieQ) {
+                                                        $tieQ->whereColumn('la2.start_date', 'la.start_date')
+                                                            ->whereColumn('la2.id', '>', 'la.id');
+                                                    });
+                                            });
+                                    });
+                            });
                     });
             });
         }
@@ -663,7 +633,6 @@ class CallDashboardService
         $todayStatus = in_array($requestedTodayStatus, ['pending', 'called_today', 'all'], true)
             ? $requestedTodayStatus
             : (((bool) ($filters['include_called_today'] ?? false)) ? 'all' : 'pending');
-        $allTeam = (bool) ($filters['all_team'] ?? false);
         $search = trim((string) ($filters['search'] ?? ''));
         $perPage = max(10, min(50, (int) ($filters['per_page'] ?? 20)));
         $page = max(1, (int) ($filters['page'] ?? 1));
@@ -686,7 +655,7 @@ class CallDashboardService
             ->whereIn($leadsTable.'.pipeline_stage_id', $phoneCallStageIds);
 
         if ($tab === 'today') {
-            $this->applyTodayTodoScope($query, $userId, $allTeam, $todayStatus);
+            $this->applyTodayTodoScope($query, $userId, $todayStatus);
         } elseif ($tab === 'callbacks') {
             $query->whereHas('activities', fn ($q) => $q->openCallbacks());
         } elseif ($tab === 'open') {
@@ -1413,8 +1382,6 @@ class CallDashboardService
             'callbacks_overdue' => 0,
             'to_do_today_total' => 0,
             'to_do_today_called_today' => 0,
-            'to_do_today_team_total' => 0,
-            'to_do_today_team_called_today' => 0,
             'assigned_to_me_total' => 0,
         ];
     }

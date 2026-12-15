@@ -63,7 +63,6 @@ const selectedCampaignId = ref('');
 const attemptsFilter = ref('all');
 const assigneeFilter = ref('all');
 const todayStatus = ref('pending'); // 'pending' | 'called_today'
-const allTeamToday = ref(false);
 const recentOutcomeFilter = ref('all');
 const recentDays = ref((props.initialSummary?.calls_today_total ?? 0) > 0 ? '1' : ''); // '1' | '7' | '30' | ''
 const onlyMineRecent = ref(false);
@@ -182,12 +181,8 @@ let statsRequestSeq = 0;
 
 const isQueueTab = computed(() => ['today', 'open', 'callbacks', 'reached'].includes(activeTab.value));
 const currentMeta = computed(() => (isQueueTab.value ? queueMeta.value : recentMeta.value));
-const todayPendingCount = computed(() =>
-    allTeamToday.value ? (summary.value.to_do_today_team_total ?? 0) : (summary.value.to_do_today_total ?? 0)
-);
-const todayCalledCount = computed(() =>
-    allTeamToday.value ? (summary.value.to_do_today_team_called_today ?? 0) : (summary.value.to_do_today_called_today ?? 0)
-);
+const todayPendingCount = computed(() => summary.value.to_do_today_total ?? 0);
+const todayCalledCount = computed(() => summary.value.to_do_today_called_today ?? 0);
 
 const selectedCampaignName = computed(() => {
     if (!selectedCampaignId.value) return null;
@@ -284,7 +279,6 @@ const fetchQueue = async (page = 1, { silent = false } = {}) => {
                 attempts: attemptsFilter.value,
                 assignee: activeTab.value !== 'today' ? assigneeFilter.value : undefined,
                 today_status: activeTab.value === 'today' ? todayStatus.value : undefined,
-                all_team: activeTab.value === 'today' && allTeamToday.value ? 1 : 0,
                 search: searchQuery.value.trim() || undefined,
                 only_my_campaigns: onlyMyCampaigns.value ? 1 : 0,
                 page,
@@ -300,6 +294,13 @@ const fetchQueue = async (page = 1, { silent = false } = {}) => {
     } catch (error) {
         if (reqId === listRequestSeq) {
             console.error('Failed to load call queue:', error);
+            window.notyf?.open({
+                type: 'danger',
+                message: t('Could not load calls.'),
+                duration: 2800,
+                position: { x: 'right', y: 'bottom' },
+                dismissible: true,
+            });
         }
     } finally {
         if (reqId === listRequestSeq) {
@@ -333,6 +334,13 @@ const fetchRecentCalls = async (page = 1, { silent = false } = {}) => {
     } catch (error) {
         if (reqId === listRequestSeq) {
             console.error('Failed to load recent calls:', error);
+            window.notyf?.open({
+                type: 'danger',
+                message: t('Could not load calls.'),
+                duration: 2800,
+                position: { x: 'right', y: 'bottom' },
+                dismissible: true,
+            });
         }
     } finally {
         if (reqId === listRequestSeq) {
@@ -416,12 +424,6 @@ const hasDueOrOverdueCallback = (lead) => {
 const setTodayStatus = async (status) => {
     if (todayStatus.value === status) return;
     todayStatus.value = status;
-    await fetchQueue(1);
-};
-
-const setTodayScope = async (allTeam) => {
-    if (allTeamToday.value === allTeam) return;
-    allTeamToday.value = allTeam;
     await fetchQueue(1);
 };
 
@@ -1113,25 +1115,6 @@ onBeforeUnmount(() => {
                             >
                                 {{ t('Called today') }}
                                 <span class="cd-num opacity-75">({{ todayCalledCount }})</span>
-                            </button>
-                        </div>
-
-                        <div class="cd-segmented" role="group" :aria-label="t('Assigned')">
-                            <button
-                                type="button"
-                                class="cd-segmented-btn"
-                                :class="{ 'cd-segmented-btn--active': !allTeamToday }"
-                                @click="setTodayScope(false)"
-                            >
-                                {{ t('Mine') }}
-                            </button>
-                            <button
-                                type="button"
-                                class="cd-segmented-btn"
-                                :class="{ 'cd-segmented-btn--active': allTeamToday }"
-                                @click="setTodayScope(true)"
-                            >
-                                {{ t('All team') }}
                             </button>
                         </div>
                     </template>
