@@ -540,15 +540,45 @@ it('builds the To Do Today personal queue with done-for-today cooldown and assig
     $this->getJson(route('teamtnt.sales-management.dashboard.stats', ['campaign_id' => $this->campaign->id]))
         ->assertOk()
         ->assertJsonPath('summary.to_do_today_total', 1)
-        ->assertJsonPath('summary.to_do_today_called_today', 1);
+        ->assertJsonPath('summary.to_do_today_called_today', 1)
+        ->assertJsonPath('summary.to_do_today_team_total', 2)
+        ->assertJsonPath('summary.to_do_today_team_called_today', 1);
 
     $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'campaign_id' => $this->campaign->id]))
         ->assertOk()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $this->leadOne->id);
 
-    // Toggling include_called_today=1 reveals leadTwo again
+    // today_status=called_today returns only leads called today (leadTwo at the top)
+    $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'today_status' => 'called_today', 'campaign_id' => $this->campaign->id]))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $this->leadTwo->id);
+
+    // Backward-compatible include_called_today=1 reveals both leads
     $this->getJson(route('teamtnt.sales-management.dashboard.call-queue', ['tab' => 'today', 'include_called_today' => 1, 'campaign_id' => $this->campaign->id]))
+        ->assertOk()
+        ->assertJsonCount(2, 'data');
+
+    // Colleague logs a call today on leadThree
+    LeadActivity::create([
+        'lead_id' => $leadThree->id,
+        'created_by' => $colleague->id,
+        'type' => LeadActivity::ACTIVITY_TYPE_CALL,
+        'start_date' => now(),
+        'description' => LeadActivity::CALL_OUTCOME_FAILED,
+        'is_done' => true,
+    ]);
+
+    // Recently Called with days=1 & only_mine=1 excludes yesterday's call and colleague's call
+    $this->getJson(route('teamtnt.sales-management.dashboard.recent-calls', ['campaign_id' => $this->campaign->id, 'days' => 1, 'only_mine' => 1]))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.lead_id', $this->leadTwo->id)
+        ->assertJsonCount(1, 'data.0.calls');
+
+    // Recently Called with days=1 & all users shows both leadTwo and leadThree
+    $this->getJson(route('teamtnt.sales-management.dashboard.recent-calls', ['campaign_id' => $this->campaign->id, 'days' => 1, 'only_mine' => 0]))
         ->assertOk()
         ->assertJsonCount(2, 'data');
 

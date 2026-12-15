@@ -62,9 +62,10 @@ const activeTab = ref((props.initialSummary?.to_do_today_total ?? 0) > 0 ? 'toda
 const selectedCampaignId = ref('');
 const attemptsFilter = ref('all');
 const assigneeFilter = ref('all');
-const includeCalledToday = ref(false);
+const todayStatus = ref('pending'); // 'pending' | 'called_today'
 const allTeamToday = ref(false);
 const recentOutcomeFilter = ref('all');
+const recentDays = ref((props.initialSummary?.calls_today_total ?? 0) > 0 ? '1' : ''); // '1' | '7' | '30' | ''
 const onlyMineRecent = ref(false);
 const onlyMyCampaigns = ref(false);
 const searchQuery = ref('');
@@ -181,6 +182,12 @@ let statsRequestSeq = 0;
 
 const isQueueTab = computed(() => ['today', 'open', 'callbacks', 'reached'].includes(activeTab.value));
 const currentMeta = computed(() => (isQueueTab.value ? queueMeta.value : recentMeta.value));
+const todayPendingCount = computed(() =>
+    allTeamToday.value ? (summary.value.to_do_today_team_total ?? 0) : (summary.value.to_do_today_total ?? 0)
+);
+const todayCalledCount = computed(() =>
+    allTeamToday.value ? (summary.value.to_do_today_team_called_today ?? 0) : (summary.value.to_do_today_called_today ?? 0)
+);
 
 const selectedCampaignName = computed(() => {
     if (!selectedCampaignId.value) return null;
@@ -276,7 +283,7 @@ const fetchQueue = async (page = 1, { silent = false } = {}) => {
                 campaign_id: selectedCampaignId.value || undefined,
                 attempts: attemptsFilter.value,
                 assignee: activeTab.value !== 'today' ? assigneeFilter.value : undefined,
-                include_called_today: activeTab.value === 'today' && includeCalledToday.value ? 1 : 0,
+                today_status: activeTab.value === 'today' ? todayStatus.value : undefined,
                 all_team: activeTab.value === 'today' && allTeamToday.value ? 1 : 0,
                 search: searchQuery.value.trim() || undefined,
                 only_my_campaigns: onlyMyCampaigns.value ? 1 : 0,
@@ -311,6 +318,7 @@ const fetchRecentCalls = async (page = 1, { silent = false } = {}) => {
             params: {
                 campaign_id: selectedCampaignId.value || undefined,
                 outcome: recentOutcomeFilter.value,
+                days: recentDays.value || undefined,
                 only_mine: onlyMineRecent.value ? 1 : 0,
                 only_my_campaigns: onlyMyCampaigns.value ? 1 : 0,
                 search: searchQuery.value.trim() || undefined,
@@ -405,8 +413,48 @@ const hasDueOrOverdueCallback = (lead) => {
     return !!(lead?.next_callback && (lead.next_callback.is_overdue || lead.next_callback.is_today));
 };
 
+const setTodayStatus = async (status) => {
+    if (todayStatus.value === status) return;
+    todayStatus.value = status;
+    await fetchQueue(1);
+};
+
+const setTodayScope = async (allTeam) => {
+    if (allTeamToday.value === allTeam) return;
+    allTeamToday.value = allTeam;
+    await fetchQueue(1);
+};
+
+const setRecentDays = async (days) => {
+    if (recentDays.value === days) return;
+    recentDays.value = days;
+    await fetchRecentCalls(1);
+};
+
+const setRecentScope = async (onlyMine) => {
+    if (onlyMineRecent.value === onlyMine) return;
+    onlyMineRecent.value = onlyMine;
+    await fetchRecentCalls(1);
+};
+
+const openRecentToday = async () => {
+    recentDays.value = '1';
+    if (activeTab.value === 'recent') {
+        await fetchRecentCalls(1);
+    } else {
+        await switchTab('recent');
+    }
+};
+
+const resetRecentFilters = async () => {
+    recentDays.value = '';
+    onlyMineRecent.value = false;
+    recentOutcomeFilter.value = 'all';
+    await fetchRecentCalls(1);
+};
+
 const showCalledTodayEmptyAction = () => {
-    includeCalledToday.value = true;
+    todayStatus.value = 'called_today';
     fetchQueue(1);
 };
 
@@ -488,7 +536,7 @@ const quickLogCall = async (leadId, outcome) => {
             const idx = queueRows.value.findIndex((row) => row.id === leadId);
             if (idx !== -1) {
                 if (activeTab.value === 'today') {
-                    if (data.lead.is_reached || (!includeCalledToday.value && outcome === 'failed' && !hasDueOrOverdueCallback(data.lead))) {
+                    if (data.lead.is_reached || (todayStatus.value === 'pending' && outcome === 'failed' && !hasDueOrOverdueCallback(data.lead))) {
                         queueRows.value.splice(idx, 1);
                         removedFromToday = outcome === 'failed' && !data.lead.is_reached;
                     } else {
@@ -639,8 +687,8 @@ onBeforeUnmount(() => {
                     :class="{ 'cd-kpi-card--active': activeTab === 'recent' }"
                     role="button"
                     tabindex="0"
-                    @click="switchTab('recent')"
-                    @keydown.enter="switchTab('recent')"
+                    @click="openRecentToday"
+                    @keydown.enter="openRecentToday"
                 >
                     <div class="card-body p-3">
                         <div class="d-flex align-items-start justify-content-between gap-2">
@@ -1047,34 +1095,44 @@ onBeforeUnmount(() => {
                     </div>
 
                     <template v-if="activeTab === 'today'">
-                        <div class="form-check form-switch mb-0 ms-1">
-                            <input
-                                class="form-check-input"
-                                type="checkbox"
-                                id="includeCalledTodaySwitch"
-                                v-model="includeCalledToday"
-                                @change="onFilterChange"
+                        <div class="cd-segmented" role="group" :aria-label="t('To Do Today')">
+                            <button
+                                type="button"
+                                class="cd-segmented-btn"
+                                :class="{ 'cd-segmented-btn--active': todayStatus === 'pending' }"
+                                @click="setTodayStatus('pending')"
                             >
-                            <label class="form-check-label small text-nowrap" for="includeCalledTodaySwitch">
-                                {{ t('Show called today') }}
-                                <span
-                                    v-if="!allTeamToday && summary.to_do_today_called_today > 0"
-                                    class="text-muted cd-num"
-                                >({{ summary.to_do_today_called_today }})</span>
-                            </label>
+                                {{ t('Pending') }}
+                                <span class="cd-num opacity-75">({{ todayPendingCount }})</span>
+                            </button>
+                            <button
+                                type="button"
+                                class="cd-segmented-btn"
+                                :class="{ 'cd-segmented-btn--active': todayStatus === 'called_today' }"
+                                @click="setTodayStatus('called_today')"
+                            >
+                                {{ t('Called today') }}
+                                <span class="cd-num opacity-75">({{ todayCalledCount }})</span>
+                            </button>
                         </div>
 
-                        <div class="form-check form-switch mb-0 ms-1">
-                            <input
-                                class="form-check-input"
-                                type="checkbox"
-                                id="allTeamTodaySwitch"
-                                v-model="allTeamToday"
-                                @change="onFilterChange"
+                        <div class="cd-segmented" role="group" :aria-label="t('Assigned')">
+                            <button
+                                type="button"
+                                class="cd-segmented-btn"
+                                :class="{ 'cd-segmented-btn--active': !allTeamToday }"
+                                @click="setTodayScope(false)"
                             >
-                            <label class="form-check-label small text-nowrap" for="allTeamTodaySwitch">
+                                {{ t('Mine') }}
+                            </button>
+                            <button
+                                type="button"
+                                class="cd-segmented-btn"
+                                :class="{ 'cd-segmented-btn--active': allTeamToday }"
+                                @click="setTodayScope(true)"
+                            >
                                 {{ t('All team') }}
-                            </label>
+                            </button>
                         </div>
                     </template>
 
@@ -1096,17 +1154,58 @@ onBeforeUnmount(() => {
                         </select>
                     </div>
 
-                    <div class="form-check form-switch mb-0 ms-1">
-                        <input
-                            class="form-check-input"
-                            type="checkbox"
-                            id="onlyMineRecentSwitch"
-                            v-model="onlyMineRecent"
-                            @change="onFilterChange"
+                    <div class="cd-segmented" role="group" :aria-label="t('Time')">
+                        <button
+                            type="button"
+                            class="cd-segmented-btn"
+                            :class="{ 'cd-segmented-btn--active': recentDays === '1' }"
+                            @click="setRecentDays('1')"
                         >
-                        <label class="form-check-label small text-nowrap" for="onlyMineRecentSwitch">
-                            {{ t('Only my calls') }}
-                        </label>
+                            {{ t('Today') }}
+                        </button>
+                        <button
+                            type="button"
+                            class="cd-segmented-btn cd-num"
+                            :class="{ 'cd-segmented-btn--active': recentDays === '7' }"
+                            @click="setRecentDays('7')"
+                        >
+                            7{{ t('days_short') }}
+                        </button>
+                        <button
+                            type="button"
+                            class="cd-segmented-btn cd-num"
+                            :class="{ 'cd-segmented-btn--active': recentDays === '30' }"
+                            @click="setRecentDays('30')"
+                        >
+                            30{{ t('days_short') }}
+                        </button>
+                        <button
+                            type="button"
+                            class="cd-segmented-btn"
+                            :class="{ 'cd-segmented-btn--active': recentDays === '' }"
+                            @click="setRecentDays('')"
+                        >
+                            {{ t('All') }}
+                        </button>
+                    </div>
+
+                    <div class="cd-segmented" role="group" :aria-label="t('Called by')">
+                        <button
+                            type="button"
+                            class="cd-segmented-btn"
+                            :class="{ 'cd-segmented-btn--active': !onlyMineRecent }"
+                            @click="setRecentScope(false)"
+                        >
+                            {{ t('All') }}
+                        </button>
+                        <button
+                            type="button"
+                            class="cd-segmented-btn"
+                            :class="{ 'cd-segmented-btn--active': onlyMineRecent }"
+                            @click="setRecentScope(true)"
+                        >
+                            {{ t('Mine') }}
+                        </button>
                     </div>
                 </template>
 
@@ -1167,34 +1266,48 @@ onBeforeUnmount(() => {
                 <template v-else-if="isQueueTab">
                     <div v-if="!queueRows.length" class="text-center py-5 px-3 text-muted">
                         <template v-if="activeTab === 'today'">
-                            <i class="fas fa-check-circle fa-2x mb-2 text-success opacity-75"></i>
-                            <p class="mb-1 fw-semibold text-body">{{ t('All caught up for today!') }}</p>
-                            <small class="d-block mb-3">
-                                <template v-if="!allTeamToday && summary.to_do_today_called_today > 0 && !includeCalledToday">
-                                    {{ summary.to_do_today_called_today }} {{ t('follow-up leads were already called today.') }}
-                                </template>
-                                <template v-else>
-                                    {{ t('No pending follow-ups or assigned calls for today. Pick new leads from To Call.') }}
-                                </template>
-                            </small>
-                            <div class="d-inline-flex flex-wrap justify-content-center gap-2">
+                            <template v-if="todayStatus === 'called_today'">
+                                <i class="fas fa-history fa-2x mb-2 opacity-50"></i>
+                                <p class="mb-2 fw-semibold text-body">{{ t('No follow-up leads called today yet.') }}</p>
                                 <button
-                                    type="button"
-                                    class="btn btn-sm btn-primary"
-                                    @click="switchTab('open')"
-                                >
-                                    <i class="fas fa-phone-alt me-1"></i>{{ t('Browse To Call') }}
-                                </button>
-                                <button
-                                    v-if="!allTeamToday && summary.to_do_today_called_today > 0 && !includeCalledToday"
                                     type="button"
                                     class="btn btn-sm cd-btn-details"
-                                    @click="showCalledTodayEmptyAction"
+                                    @click="setTodayStatus('pending')"
                                 >
-                                    <i class="fas fa-history"></i>
-                                    <span>{{ t('Show called today') }} ({{ summary.to_do_today_called_today }})</span>
+                                    <i class="fas fa-arrow-left"></i>
+                                    <span>{{ t('Back to Pending') }}</span>
                                 </button>
-                            </div>
+                            </template>
+                            <template v-else>
+                                <i class="fas fa-check-circle fa-2x mb-2 text-success opacity-75"></i>
+                                <p class="mb-1 fw-semibold text-body">{{ t('All caught up for today!') }}</p>
+                                <small class="d-block mb-3">
+                                    <template v-if="todayCalledCount > 0">
+                                        {{ todayCalledCount }} {{ t('follow-up leads were already called today.') }}
+                                    </template>
+                                    <template v-else>
+                                        {{ t('No pending follow-ups or assigned calls for today. Pick new leads from To Call.') }}
+                                    </template>
+                                </small>
+                                <div class="d-inline-flex flex-wrap justify-content-center gap-2">
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm btn-primary"
+                                        @click="switchTab('open')"
+                                    >
+                                        <i class="fas fa-phone-alt me-1"></i>{{ t('Browse To Call') }}
+                                    </button>
+                                    <button
+                                        v-if="todayCalledCount > 0"
+                                        type="button"
+                                        class="btn btn-sm cd-btn-details"
+                                        @click="showCalledTodayEmptyAction"
+                                    >
+                                        <i class="fas fa-history"></i>
+                                        <span>{{ t('Called today') }} ({{ todayCalledCount }})</span>
+                                    </button>
+                                </div>
+                            </template>
                         </template>
                         <template v-else>
                             <i class="fas fa-check-circle fa-2x mb-2 text-success opacity-75"></i>
@@ -1501,7 +1614,18 @@ onBeforeUnmount(() => {
                 <template v-else>
                     <div v-if="!recentRows.length" class="text-center py-5 px-3 text-muted">
                         <i class="fas fa-history fa-2x mb-2 opacity-50"></i>
-                        <p class="mb-0 fw-semibold text-body">{{ t('No recent calls recorded yet.') }}</p>
+                        <p class="mb-2 fw-semibold text-body">
+                            {{ (recentDays || onlyMineRecent || recentOutcomeFilter !== 'all') ? t('No calls match the selected filter.') : t('No recent calls recorded yet.') }}
+                        </p>
+                        <button
+                            v-if="recentDays || onlyMineRecent || recentOutcomeFilter !== 'all'"
+                            type="button"
+                            class="btn btn-sm cd-btn-details"
+                            @click="resetRecentFilters"
+                        >
+                            <i class="fas fa-times"></i>
+                            <span>{{ t('Show all recent calls') }}</span>
+                        </button>
                     </div>
 
                     <div v-else class="table-responsive">
@@ -1609,7 +1733,7 @@ onBeforeUnmount(() => {
                                                     <span>{{ call.calls.length }}×</span>
                                                 </button>
                                                 <span
-                                                    v-else-if="call.lead_attempts_count > 1"
+                                                    v-else-if="!onlyMineRecent && !recentDays && call.lead_attempts_count > 1"
                                                     class="small text-muted cd-num"
                                                 >
                                                     ({{ call.lead_attempts_count }}×)
