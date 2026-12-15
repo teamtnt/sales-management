@@ -971,19 +971,21 @@ onBeforeUnmount(() => {
                 <button
                     type="button"
                     role="tab"
-                    class="cd-tab"
+                    class="cd-tab cd-tab--personal"
                     :class="{ 'cd-tab--active': activeTab === 'today' }"
                     @click="switchTab('today')"
                 >
-                    <i class="fas fa-calendar-check"></i>
-                    <span>{{ t('To Do Today') }}</span>
+                    <i class="fas fa-user-check"></i>
+                    <span>{{ t('My Calls Today') }}</span>
                     <span
                         class="cd-tab-count"
-                        :class="activeTab === 'today' || summary.to_do_today_total > 0 ? 'cd-tab-count--primary' : ''"
+                        :class="activeTab === 'today' && summary.to_do_today_total > 0 ? 'cd-tab-count--personal-active' : (summary.to_do_today_total > 0 || activeTab === 'today' ? 'cd-tab-count--personal' : '')"
                     >
                         {{ summary.to_do_today_total }}
                     </span>
                 </button>
+
+                <span class="cd-tab-divider" aria-hidden="true"></span>
 
                 <button
                     type="button"
@@ -2006,7 +2008,14 @@ onBeforeUnmount(() => {
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
-    transition: color 0.15s ease, border-color 0.15s ease;
+    outline: none;
+    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.cd-tab:focus-visible {
+    outline: 2px solid #3f80ea;
+    outline-offset: -2px;
+    border-radius: 6px;
 }
 
 .cd-tab:hover:not(.cd-tab--active) {
@@ -2017,6 +2026,40 @@ onBeforeUnmount(() => {
     color: #3f80ea;
     border-bottom-color: #3f80ea;
     font-weight: 600;
+}
+
+.cd-tab--personal {
+    color: #4f46e5;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+}
+
+.cd-tab--personal i {
+    color: #5b5ce6;
+}
+
+.cd-tab--personal:hover:not(.cd-tab--active) {
+    background: rgba(91, 92, 230, 0.05);
+    color: #3730a3;
+}
+
+.cd-tab--personal.cd-tab--active {
+    color: #4f46e5;
+    border-bottom-color: #4f46e5;
+    background: rgba(99, 102, 241, 0.05);
+}
+
+.cd-tab--personal:focus-visible {
+    outline-color: #4f46e5;
+}
+
+.cd-tab-divider {
+    width: 1px;
+    height: 20px;
+    align-self: center;
+    background: #e2e8f0;
+    margin: 0 0.35rem;
+    flex-shrink: 0;
 }
 
 .cd-tab-count {
@@ -2037,6 +2080,16 @@ onBeforeUnmount(() => {
 .cd-tab-count--primary {
     background: rgba(63, 128, 234, 0.14);
     color: #245ec0;
+}
+
+.cd-tab-count--personal {
+    background: rgba(91, 92, 230, 0.14);
+    color: #4338ca;
+}
+
+.cd-tab-count--personal-active {
+    background: #4f46e5;
+    color: #ffffff;
 }
 
 .cd-tab-count--success {

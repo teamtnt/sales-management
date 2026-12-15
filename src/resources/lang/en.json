@@ -20,7 +20,7 @@
         "tabs": {
             "title": "Call List Views",
             "desc": "Switch between your working lists here:",
-            "b0": "To Do Today: your personal daily queue of due callbacks, leads assigned to you, and your open \"Not reached\" follow-ups (items called today pause until tomorrow).",
+            "b0": "My Calls Today: your personal daily queue of due callbacks, leads assigned to you, and your open \"Not reached\" follow-ups (items called today pause until tomorrow).",
             "b1": "To Call: all contacts in Phone Call stages that have not been reached yet.",
             "b2": "Callbacks: contacts with a scheduled callback date.",
             "b3": "Reached: contacts where a call has already succeeded.",
@@ -33,7 +33,7 @@
         "actions": {
             "title": "Log Calls & Assign Leads",
             "desc": "Every click records a new call attempt — the counter stays reusable:",
-            "b1": "Not reached [N]: logs an unsuccessful attempt, auto-assigns unassigned leads to you, and clears them from \"To Do Today\" until tomorrow.",
+            "b1": "Not reached [N]: logs an unsuccessful attempt, auto-assigns unassigned leads to you, and clears them from \"My Calls Today\" until tomorrow.",
             "b2": "Reached: marks the contact as successfully reached and moves them from the open list into \"Reached\".",
             "b3": "Assign to me: claims the lead so teammates immediately see who is calling this contact."
         },

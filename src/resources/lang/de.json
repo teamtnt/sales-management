@@ -95,6 +95,7 @@
     "Only my campaigns": "Nur meine Kampagnen",
     "Refresh": "Aktualisieren",
     "To Call": "Zu telefonieren",
+    "My Calls Today": "Meine Anrufe heute",
     "To Do Today": "Heute zu erledigen",
     "Callbacks": "Wiedervorlagen",
     "Recently Called": "Kürzlich angerufen",
@@ -232,7 +233,7 @@
         "tabs": {
             "title": "Ansichten der Anrufliste",
             "desc": "Wechseln Sie hier zwischen den Arbeitslisten:",
-            "b0": "Heute zu erledigen: Ihre persönliche Tagesliste aus fälligen Wiedervorlagen, Ihnen zugewiesenen Leads und Ihren offenen „Nicht erreicht“-Kontakten (heute bereits angerufene Kontakte werden bis morgen ausgeblendet).",
+            "b0": "Meine Anrufe heute: Ihre persönliche Tagesliste aus fälligen Wiedervorlagen, Ihnen zugewiesenen Leads und Ihren offenen „Nicht erreicht“-Kontakten (heute bereits angerufene Kontakte werden bis morgen ausgeblendet).",
             "b1": "Zu telefonieren: alle Kontakte aus Telefon-Stages, die noch nicht erreicht wurden.",
             "b2": "Wiedervorlagen: Kontakte mit einem geplanten Rückruf-Termin.",
             "b3": "Erreicht: Kontakte, bei denen ein Telefonat bereits erfolgreich war.",
@@ -245,7 +246,7 @@
         "actions": {
             "title": "Anrufe protokollieren & zuweisen",
             "desc": "Jeder Klick speichert einen neuen Anrufversuch – der Zähler bleibt immer nutzbar:",
-            "b1": "Nicht erreicht [N]: speichert einen erfolglosen Versuch, weist den Lead ggf. automatisch Ihnen zu und blendet ihn in „Heute zu erledigen“ für heute aus.",
+            "b1": "Nicht erreicht [N]: speichert einen erfolglosen Versuch, weist den Lead ggf. automatisch Ihnen zu und blendet ihn in „Meine Anrufe heute“ für heute aus.",
             "b2": "Erreicht: markiert den Kontakt als erfolgreich erreicht und verschiebt ihn aus der offenen Liste in „Erreicht“.",
             "b3": "Mir zuweisen: reserviert den Lead sichtbar für Sie, damit Kollegen sofort sehen, wer den Kontakt bearbeitet."
         },
